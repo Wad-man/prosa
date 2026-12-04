@@ -17,7 +17,8 @@
 import { t } from './i18n';
 import type { VisualEditor } from './editor/visual';
 import type { SourceEditor } from './editor/source';
-import { openSearchPanel } from '@codemirror/search';
+import { closeSearchPanel, openSearchPanel, searchPanelOpen } from '@codemirror/search';
+import { onLangChanged } from './settings';
 import { cmApplySearch, cmGoToMatch, cmMatchCount, cmMatchFrom, cmReplaceAllMatches, cmReplaceMatch } from './editor/cm-search';
 
 export interface FindReplaceDeps {
@@ -64,6 +65,29 @@ export class FindReplaceBar {
     // by the time the event bubbles here it is already claimed, and the bar
     // must not steal it (review MINOR-8)
     window.addEventListener('keydown', (e) => this.onEscape(e), false);
+    // #176: the stock CodeMirror panel bakes its phrases into the DOM once
+    // (SearchPanel's constructor; its update() never re-reads them), so a
+    // live language switch left the open panel in the old language. The
+    // phrases facet itself is live (getCmPhrases returns getters), so a
+    // fresh construction — close + reopen, only while the panel is actually
+    // open — rebuilds it in the new language. The query lives in the editor
+    // state and survives; focus lands back on the search field (or the
+    // replace field if the user was typing there).
+    onLangChanged(() => this.relocalizeStockPanel());
+  }
+
+  /** #176: rebuild the open stock CodeMirror panel on a language switch. */
+  private relocalizeStockPanel(): void {
+    const src = this.deps.getSource();
+    if (!src || !searchPanelOpen(src.view.state)) return;
+    const inReplace = document.activeElement?.getAttribute?.('name') === 'replace';
+    closeSearchPanel(src.view);
+    openSearchPanel(src.view);
+    if (inReplace) {
+      src.view.dom
+        .querySelector<HTMLInputElement>('.cm-panel.cm-search input[name=replace]')
+        ?.focus();
+    }
   }
 
   isOpenBar(): boolean {
