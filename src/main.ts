@@ -207,12 +207,6 @@ const findBar = new FindReplaceBar({
   focusEditor: focusActiveEditor,
 });
 
-// Belt-and-suspenders alongside the editor change events: only real user input
-// (pointer/keyboard) can mark the doc dirty. Programmatic or async updates —
-// e.g. text dropped into the page without a click — still refresh the word
-// count and the empty-state hint, they just never set the dirty flag.
-let userInteracted = false;
-
 let mode: Mode = 'visual';
 // #154: the body the VISUAL editor currently holds (null = unknown — a
 // load/rebuild ran while it was hidden). Mode switches re-feed setMarkdown
@@ -278,7 +272,14 @@ interface DocTab {
   savedRaw: string;
   baseline: string;
   editedSinceSave: boolean;
-  dirty: boolean; // unsavedContent() at the moment of leaving
+  // #182: two different things the old single flag conflated. `dirty` is
+  // the unsaved-dot state the tab returns with (restoreTab re-arms it);
+  // `unsaved` is «unsaved work exists» — window guards (close/update),
+  // list visibility (#157) and the ask-modals all read it, and for an
+  // untitled document holding anchored content it is true while the dot
+  // is legitimately off (#86 paste anchor).
+  dirty: boolean;
+  unsaved: boolean;
   // #157: born from an explicit «Новый документ» — an auto placeholder
   // (boot, last-tab close) stays out of the open-files list while empty
   explicit: boolean;
@@ -333,7 +334,7 @@ function unsavedContent(): boolean {
   // #11: a background tab's unsaved work must guard the window too —
   // closing the window or installing an update over dirty tabs would
   // silently lose them
-  return activeUnsaved() || docTabs.some((tb) => tb.id !== activeTabId && tb.dirty);
+  return activeUnsaved() || docTabs.some((tb) => tb.id !== activeTabId && tb.unsaved);
 }
 
 /**
@@ -574,7 +575,8 @@ function captureActive(): DocTab {
     savedRaw,
     baseline,
     editedSinceSave,
-    dirty: activeUnsaved(),
+    dirty,
+    unsaved: activeUnsaved(),
     explicit: activeExplicit,
   };
 }
@@ -627,7 +629,7 @@ function stripMdExtension(name: string): string {
  * не появится символ. Явно созданный «Новый документ» виден сразу; снимок
  * хранит activeUnsaved(), так что dirty покрывает и контент безымянного. */
 function tabListed(tb: DocTab): boolean {
-  return tb.path !== null || tb.explicit || tb.dirty;
+  return tb.path !== null || tb.explicit || tb.unsaved;
 }
 
 function refreshOpenFiles(): void {
@@ -645,7 +647,7 @@ function refreshOpenFiles(): void {
     listed.map((tb) => ({
       id: tb.id,
       name: tb.id === activeTabId ? fileName() : tabName(tb),
-      dirty: tb.id === activeTabId ? activeUnsaved() : tb.dirty,
+      dirty: tb.id === activeTabId ? activeUnsaved() : tb.unsaved,
       active: tb.id === activeTabId,
       hasPath: tb.path !== null,
     })),
@@ -677,7 +679,7 @@ function refreshOpenFiles(): void {
         id: tb.id,
         name,
         title: path ?? '',
-        dirty: tb.id === activeTabId ? activeUnsaved() : tb.dirty,
+        dirty: tb.id === activeTabId ? activeUnsaved() : tb.unsaved,
         active: tb.id === activeTabId,
         hasPath: path !== null,
       };
@@ -737,7 +739,7 @@ async function closeTab(id: number): Promise<boolean> {
   const i = docTabs.findIndex((tb) => tb.id === id);
   if (i === -1) return false;
   const tab = docTabs[i];
-  if (tab.dirty) {
+  if (tab.unsaved) {
     // #143: the dirty tab asks with the window-close wording — its own
     // document modal, not the open-another-file ask() it used to show; a
     // background tab comes to the front first: the dialog, the save and
@@ -789,7 +791,7 @@ async function reloadTab(id: number): Promise<void> {
   const tab = docTabs.find((tb) => tb.id === id);
   if (!tab || tab.path === null) return;
   if (id !== activeTabId) activateTab(id);
-  if (tab.dirty) {
+  if (tab.unsaved) {
     // ответ «Сохранить»/«Не сохранять» сам перечитает файл (answerCloseAsk)
     await askUnsaved({ kind: 'reload' }, fileName());
     return;
@@ -2330,12 +2332,12 @@ async function saveActiveForClose(): Promise<boolean> {
 async function saveAllDirtyTabs(): Promise<boolean> {
   for (;;) {
     syncActiveIntoTabs();
-    const next = docTabs.find((tb) => tb.dirty);
+    const next = docTabs.find((tb) => tb.unsaved);
     if (next === undefined) return true;
     if (next.id !== activeTabId) activateTab(next.id);
     await saveFile(filePath === null);
     syncActiveIntoTabs();
-    if (docTabs.find((tb) => tb.id === next.id)?.dirty) return false;
+    if (docTabs.find((tb) => tb.id === next.id)?.unsaved) return false;
   }
 }
 
@@ -2524,21 +2526,6 @@ async function init(): Promise<void> {
     },
   });
 
-  window.addEventListener(
-    'pointerdown',
-    () => {
-      userInteracted = true;
-    },
-    true,
-  );
-  window.addEventListener(
-    'keydown',
-    () => {
-      userInteracted = true;
-    },
-    true,
-  );
-
   menuBar.mount(els.menubar, buildMenuSections());
   // #28: the stock Milkdown keymap binds Ctrl+Shift+B / Ctrl+Alt+8 / 7 to
   // plain wrap commands (quote-in-quote, list no-op on repeat), and Ctrl+0
@@ -2662,12 +2649,17 @@ async function init(): Promise<void> {
     () => {
       scheduleToc();
       findBar.notifyDocChanged();
-      if (userInteracted) {
+      // #182: the event alone proves nothing — it also fires for the
+      // programmatic replace of a load/tab return and for pane syncs. Only
+      // content that actually differs from the clean reference is an edit;
+      // the former userInteracted guard burned the phantom dot on every
+      // deferred notification once any click had happened anywhere.
+      if (currentFullText() !== baseline) {
         markDirty();
         return;
       }
-      // update without real user input behind it: not dirty, but the stats
-      // and the empty-state hint must still track the actual content
+      // content matches the reference: not dirty, but the stats and the
+      // empty-state hint must still track the actual content
       scheduleStats();
     },
     // the right-click panel's clipboard row shares the Edit-menu commands
@@ -3188,7 +3180,7 @@ async function init(): Promise<void> {
     // about in one modal (the old flow named and saved only the active
     // document, silently dropping the background tabs)
     syncActiveIntoTabs();
-    const dirtyTabs = docTabs.filter((tb) => tb.dirty);
+    const dirtyTabs = docTabs.filter((tb) => tb.unsaved);
     if (dirtyTabs.length === 0) return;
     event.preventDefault();
     const first = dirtyTabs[0];
