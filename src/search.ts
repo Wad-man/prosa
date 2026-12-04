@@ -71,8 +71,8 @@ export class FindReplaceBar {
     // phrases facet itself is live (getCmPhrases returns getters), so a
     // fresh construction — close + reopen, only while the panel is actually
     // open — rebuilds it in the new language. The query lives in the editor
-    // state and survives; focus lands back on the search field (or the
-    // replace field if the user was typing there).
+    // state and survives; focus returns to wherever it was before the
+    // rebuild (normally the Settings dialog, review P2).
     onLangChanged(() => this.relocalizeStockPanel());
   }
 
@@ -80,14 +80,18 @@ export class FindReplaceBar {
   private relocalizeStockPanel(): void {
     const src = this.deps.getSource();
     if (!src || !searchPanelOpen(src.view.state)) return;
-    const inReplace = document.activeElement?.getAttribute?.('name') === 'replace';
+    // the fresh panel's mount() runs searchField.select(), which would steal
+    // focus from wherever the user is — normally the Settings dialog (review
+    // P2); hand focus back after the rebuild unless it legitimately sat in
+    // the panel itself (a programmatic switch keeps the caret there)
+    const outside =
+      document.activeElement instanceof HTMLElement &&
+      !document.activeElement.closest('.cm-panel')
+        ? document.activeElement
+        : null;
     closeSearchPanel(src.view);
     openSearchPanel(src.view);
-    if (inReplace) {
-      src.view.dom
-        .querySelector<HTMLInputElement>('.cm-panel.cm-search input[name=replace]')
-        ?.focus();
-    }
+    outside?.focus();
   }
 
   isOpenBar(): boolean {
