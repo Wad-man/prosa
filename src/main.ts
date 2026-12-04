@@ -246,6 +246,12 @@ let unparsedPrefix: string | null = null;
 let savedRaw = '';
 let baseline = '';
 let editedSinceSave = false;
+// #180: the line ending of the file on disk. The editors work in LF only
+// (CodeMirror normalizes on load, the visual serialization writes \n), so
+// nothing below ever sees the file's own bytes except savedRaw — this flag
+// is the memory that lets an edited save put the file's CRLFs back instead
+// of rewriting every line ending. Files without a CRLF keep writing LF.
+let fileEol: 'lf' | 'crlf' = 'lf';
 let dirtyCheckTimer: number | undefined;
 // the pending applyLoaded anchor — a recovery landing on top of a fresh
 // load must cancel it, or it would anchor the clean state to the draft
@@ -272,6 +278,7 @@ interface DocTab {
   savedRaw: string;
   baseline: string;
   editedSinceSave: boolean;
+  fileEol: 'lf' | 'crlf'; // #180: the file's own line endings travel with the tab
   // #182: two different things the old single flag conflated. `dirty` is
   // the unsaved-dot state the tab returns with (restoreTab re-arms it);
   // `unsaved` is «unsaved work exists» — window guards (close/update),
@@ -575,6 +582,7 @@ function captureActive(): DocTab {
     savedRaw,
     baseline,
     editedSinceSave,
+    fileEol,
     dirty,
     unsaved: activeUnsaved(),
     explicit: activeExplicit,
@@ -603,8 +611,8 @@ function restoreTab(tab: DocTab): void {
     // it was overwritten for `baseline`: applyLoaded's anchor timer runs a
     // tick later and re-anchored to the tab's own unsaved text
     anchors: tab.dirty
-      ? { savedRaw: tab.savedRaw, baseline: tab.baseline }
-      : { savedRaw: tab.savedRaw },
+      ? { savedRaw: tab.savedRaw, baseline: tab.baseline, fileEol: tab.fileEol }
+      : { savedRaw: tab.savedRaw, fileEol: tab.fileEol },
   });
   editedSinceSave = tab.editedSinceSave;
   activeExplicit = tab.explicit;
@@ -865,7 +873,11 @@ function applyLoaded(
   text: string,
   path: string | null,
   suggestedName?: string,
-  opts?: { recent?: boolean; mode?: Mode; anchors?: { savedRaw: string; baseline?: string } },
+  opts?: {
+    recent?: boolean;
+    mode?: Mode;
+    anchors?: { savedRaw: string; baseline?: string; fileEol?: 'lf' | 'crlf' };
+  },
 ): void {
   // #178: a document landing from disk (open dialog, double-click, drop,
   // recents, cold start) enters the opening mode chosen in Settings — the
@@ -885,6 +897,10 @@ function applyLoaded(
   const anchors = opts?.anchors;
   suppressChange = true;
   savedRaw = anchors ? anchors.savedRaw : text;
+  // #180: the tab's file keeps its own line endings across parking; a load
+  // from bytes detects them fresh (first CRLF wins — Notepad-era files are
+  // uniform, and a lone CRLF in an LF file still says «Windows file»)
+  fileEol = anchors?.fileEol ?? (text.includes('\r\n') ? 'crlf' : 'lf');
   // ...and the reference is set right here, not only by the anchor timer
   // below: «Сохранить» from a background tab's menu saves immediately after
   // the tab comes back, before that tick — with the reference still belonging
@@ -1121,7 +1137,14 @@ async function saveFile(saveAs: boolean): Promise<void> {
   // #33: a document whose content never left the last loaded/saved state
   // writes the original bytes back — no visual-mode reserialization, so
   // table padding and front-matter fences survive byte-for-byte
-  const md = !editedSinceSave || current === baseline ? savedRaw : current;
+  const passthrough = !editedSinceSave || current === baseline;
+  let md = passthrough ? savedRaw : current;
+  // #180: a save with real edits writes the editors' LF-only serialization —
+  // put the file's own CRLFs back so one letter fix does not rewrite every
+  // line ending in the diff. The full-undo passthrough and the whole
+  // untouched save keep savedRaw's bytes verbatim (converting those again
+  // would double every \r — savedRaw already carries the file's endings).
+  if (!passthrough && fileEol === 'crlf') md = md.replace(/\n/g, '\r\n');
   let path = filePath;
   if (path === null || saveAs) {
     const defaultName = filePath === null ? (fileSuggestion ?? `${t('untitled')}.md`) : fileName();
