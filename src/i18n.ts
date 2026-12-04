@@ -1,6 +1,6 @@
 import { storageGet, storageSet } from './storage';
 
-export type Lang = 'ru' | 'en';
+export type Lang = 'ru' | 'en' | 'zh';
 
 const STORAGE_KEY = 'prosa.lang';
 
@@ -156,6 +156,7 @@ const strings = {
     // имена языков — эндонимы, не переводятся ни в одном из словарей
     langRu: 'Русский',
     langEn: 'English',
+    langZh: '中文',
   },
   en: {
     open: 'Open…',
@@ -307,6 +308,159 @@ const strings = {
     // language names are endonyms — identical in both dictionaries
     langRu: 'Русский',
     langEn: 'English',
+    langZh: '中文',
+  },
+  // #168: Simplified Chinese. The style rules mirror the RU/EN ones (owner
+  // copy style: one line per item, «нажатие»-calm wording) plus the usual
+  // zh-CN UI conventions — 设置/保存/打开, full-width punctuation in prose,
+  // the ellipsis kept where the RU/EN labels carry one.
+  zh: {
+    open: '打开…',
+    save: '保存',
+    saveAs: '另存为…',
+    reading: '阅读',
+    visual: '可视化编辑器',
+    source: '代码',
+    split: '分屏',
+    untitled: '未命名',
+    unsaved: '未保存的更改',
+    words: '词',
+    word: '词',
+    chars: '字符',
+    openError: '无法打开文件',
+    saveError: '无法保存文件',
+    notMarkdown: '这不是 Markdown 文件',
+    toolbar: '工具栏',
+    minShort: '分钟',
+    emptyDrop: '开始输入或粘贴文本，它将成为一个新文档',
+    // #131-4: reading cannot write — its own empty-document line
+    emptyDropReading: '空白文档：新建一个，或打开现有文件',
+    ehPaste: '粘贴',
+    ehMode: '模式',
+    ehSettings: '设置',
+    ehAllKeys: '所有快捷键',
+    formatKbd: '右键',
+    formatMouse: '鼠标右键',
+    formatPanel: '格式化',
+    modeToggle: '模式',
+    // #110: the View-menu entry for the Просмотр ↔ Редактирование switch
+    modeViewToggle: '阅读 / 编辑',
+    versionTip: '关于 ProsaMD',
+    aboutDesc: '极简开源的 Markdown 编辑器与查看器——.md 文件的“记事本”',
+    versionWord: '版本',
+    licenseLink: 'MIT 许可证',
+    checkUpdates: '检查更新',
+    closeTip: '关闭',
+    closeQuestion: '文档“{name}”有未保存的更改。',
+    // #143: the window close with several dirty tabs at once
+    closeQuestionMany: '{n} 个文档有未保存的更改。',
+    saveAll: '全部保存',
+    dontSave: '不保存',
+    // #145: the open-files list's context menus
+    reload: '重新加载',
+    closeAll: '全部关闭',
+    cancel: '取消',
+    upToDate: '您已在使用最新版 ProsaMD',
+    updateTitle: 'ProsaMD 更新',
+    updateAvailable: '发现新版本 {version}。立即安装吗？',
+    updateSaveFirst: '安装更新时应用将重新启动，未保存的文档将会丢失。要先保存吗？',
+    updateDownloading: '正在下载更新…',
+    updateInstalling: '正在安装更新…',
+    updateCheckError: '无法检查更新',
+    updateError: '无法安装更新',
+    updateOtherDirty: '其他 ProsaMD 窗口有未保存的更改，安装更新后将会丢失。是否继续？',
+    menuBar: '菜单栏',
+    mFile: '文件',
+    mEdit: '编辑',
+    mParagraph: '段落',
+    mFormat: '格式',
+    mView: '查看',
+    mHelp: '帮助',
+    newDoc: '新建',
+    undo: '撤销',
+    redo: '重做',
+    cut: '剪切',
+    copy: '复制',
+    copyForWord: '复制为 Word 格式',
+    paste: '粘贴',
+    selectAll: '全选',
+    deleteLine: '删除行',
+    taskToggle: '任务复选框 [x]',
+    clearFormat: '清除格式',
+    clipboardError: '无法访问剪贴板',
+    imgSaveTitle: '插入图片',
+    imgSaveQuestion: '插入图片前请先保存文档——图片文件将保存在文档旁的 assets/ 子文件夹中。现在保存吗？',
+    imgSaveError: '无法保存图片文件',
+    themeLight: '浅色',
+    themeDark: '深色',
+    themeSystem: '跟随系统',
+    tocTitle: '大纲',
+    tocOnPage: '本页内容',
+    tocEmpty: '暂无标题',
+    // #11: open files column + tab strip
+    openFilesTitle: '打开的文件',
+    closeTab: '关闭文档',
+    openFilesEmpty: '没有打开的文档',
+    // #96: start screen (empty state)
+    ssNewFile: '新建文件',
+    ssOpenFile: '打开文件…',
+    ssRecent: '最近使用',
+    ssDrop: '或将 .md 文件拖入窗口',
+    ssRemove: '从最近使用中移除',
+    ssToday: '今天',
+    ssYesterday: '昨天',
+    website: '网站',
+    sourceCode: '源代码',
+    // Help-menu links (гейт 2026-10-16, вариант А)
+    tipAuthor: '支持作者',
+    feedback: '意见反馈',
+    hotkeys: '快捷键',
+    // #107: the F1 window — shortcut list plus a link to the site docs
+    help: '帮助',
+    helpOnline: '在线帮助：Markdown 语法',
+    // #105: .deb installs update by installing the next package
+    updateDebPackage: '.deb 安装的更新方式是从发布页安装新版本软件包。',
+    settings: '设置…',
+    settingsTitle: '设置',
+    settingsLangSection: '界面语言',
+    // #172: the theme mode segmented control in Settings
+    settingsThemeSection: '主题',
+    // #178: the mode files open in (segment labels reuse the mode names)
+    settingsModeSection: '文件打开模式',
+    // #160: the auto-update toggle in Settings
+    settingsUpdatesSection: '更新',
+    updatesAuto: '自动检查更新',
+    // #32: find & replace bar + its Edit-menu entries
+    findMenu: '查找…',
+    findReplaceMenu: '查找和替换…',
+    findLabel: '查找',
+    replaceLabel: '替换为',
+    findCountLabel: '匹配项',
+    findNextTip: '下一个匹配项（Enter）',
+    findPrevTip: '上一个匹配项（Shift+Enter）',
+    matchCaseTip: '区分大小写',
+    replaceBtn: '替换',
+    replaceAllBtn: '全部',
+    replaceAllTip: '替换全部',
+    // #25: zoom (View menu)
+    zoomIn: '放大',
+    zoomOut: '缩小',
+    zoomReset: '实际大小',
+    // #24 → #134: print/save-PDF (File menu) + the failure dialogs
+    print: '打印…',
+    savePdf: '另存为 PDF…',
+    printError: '打印失败',
+    printErrorPdf: '无法创建 PDF',
+    closeWindow: '关闭窗口',
+    // #125: the status-bar path copy feedback
+    pathCopied: '路径已复制',
+    // #37: what's new (Help menu + modal)
+    whatsNew: '更新内容',
+    changelogFull: '完整版本历史',
+    // language names are endonyms — identical in both dictionaries
+    langRu: 'Русский',
+    langEn: 'English',
+    langZh: '中文',
   },
 } as const;
 
@@ -316,8 +470,12 @@ let current: Lang = detectLang();
 
 function detectLang(): Lang {
   const saved = storageGet(STORAGE_KEY);
-  if (saved === 'ru' || saved === 'en') return saved;
-  return navigator.language.toLowerCase().startsWith('ru') ? 'ru' : 'en';
+  if (saved === 'ru' || saved === 'en' || saved === 'zh') return saved;
+  const ui = navigator.language.toLowerCase();
+  if (ui.startsWith('ru')) return 'ru';
+  // zh-Hans/zh-Hant/zh-CN/… all resolve to the Simplified dictionary (#168)
+  if (ui.startsWith('zh')) return 'zh';
+  return 'en';
 }
 
 export function getLang(): Lang {
@@ -405,6 +563,40 @@ const cmPhrases: Record<Lang, Record<string, string>> = {
     'Selection deleted': 'Selection deleted',
     Diagnostics: 'Diagnostics',
     'No diagnostics': 'No diagnostics',
+  },
+  zh: {
+    // @codemirror/search — the search panel and its announcements
+    Find: '查找',
+    Replace: '替换',
+    next: '下一个',
+    previous: '上一个',
+    all: '全部',
+    'match case': '区分大小写',
+    regexp: '正则表达式',
+    'by word': '全字匹配',
+    replace: '替换',
+    'replace all': '全部替换',
+    close: '关闭',
+    'Go to line': '转到行',
+    go: '转到',
+    'current match': '当前匹配',
+    'on line': '行',
+    'replaced $ matches': '已替换 $ 处匹配',
+    'replaced match on line $': '已替换第 $ 行的匹配',
+    // @codemirror/language — folding (gutter tooltips, announcements)
+    'Fold line': '折叠行',
+    'Unfold line': '展开行',
+    'Folded lines': '已折叠行',
+    'Unfolded lines': '已展开行',
+    to: '至',
+    'folded code': '已折叠代码',
+    unfold: '展开',
+    // @codemirror/view, autocomplete, commands, lint (basicSetup surface)
+    'Control character': '控制字符',
+    Completions: '自动补全',
+    'Selection deleted': '已删除所选内容',
+    Diagnostics: '诊断',
+    'No diagnostics': '没有问题',
   },
 };
 

@@ -57,6 +57,13 @@ const RELEASE_SUMMARY: Record<Lang, string[]> = {
     'Edits on a tab are no longer lost when saving after returning to it.',
     'An untouched file is saved unchanged after switching between tabs.',
   ],
+  // #168: a third dictionary joins — every future release adds a zh line
+  // alongside RU/EN here.
+  zh: [
+    '设置：新增“文件打开模式”——阅读、可视化编辑器、代码或分屏，选择在启动之间保留。',
+    '返回标签页后保存，编辑内容不再丢失。',
+    '在标签页之间切换后，未编辑的文件保存时保持原样。',
+  ],
 };
 
 export function whatsNewItems(lang: Lang): string[] {

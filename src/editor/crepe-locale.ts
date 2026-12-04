@@ -110,6 +110,34 @@ const STRINGS: Record<Lang, EditorStrings> = {
     paragraph: 'Paragraph',
     codeLanguageDefault: 'Text',
   },
+  zh: {
+    groupText: '文本',
+    groupList: '列表',
+    groupAdvanced: '高级',
+    text: '普通文本',
+    h1: '标题 1',
+    h2: '标题 2',
+    h3: '标题 3',
+    h4: '标题 4',
+    h5: '标题 5',
+    h6: '标题 6',
+    quote: '引用',
+    divider: '分隔线',
+    bulletList: '无序列表',
+    orderedList: '有序列表',
+    taskList: '任务列表',
+    image: '图片',
+    table: '表格',
+    math: '公式',
+    codeBlock: '代码块',
+    bold: '粗体',
+    italic: '斜体',
+    strikethrough: '删除线',
+    inlineCode: '行内代码',
+    link: '链接',
+    paragraph: '段落',
+    codeLanguageDefault: '文本',
+  },
 };
 
 export function editorStrings(lang: Lang): EditorStrings {
@@ -123,6 +151,7 @@ export function editorStrings(lang: Lang): EditorStrings {
  */
 export function crepeLocaleConfigs(lang: Lang): NonNullable<CrepeConfig['featureConfigs']> {
   const ru = lang === 'ru';
+  const zh = lang === 'zh';
   const s = editorStrings(lang);
   return {
     [Crepe.Feature.BlockEdit]: {
@@ -156,19 +185,29 @@ export function crepeLocaleConfigs(lang: Lang): NonNullable<CrepeConfig['feature
     // label config would be dead code; the context panel uses
     // editorStrings() directly)
     [Crepe.Feature.LinkTooltip]: {
-      inputPlaceholder: ru ? 'Вставьте ссылку…' : 'Paste link…',
+      inputPlaceholder: ru ? 'Вставьте ссылку…' : zh ? '粘贴链接…' : 'Paste link…',
     },
     [Crepe.Feature.ImageBlock]: {
-      inlineUploadPlaceholderText: ru ? 'или вставьте ссылку' : 'or paste link',
-      blockCaptionPlaceholderText: ru ? 'Подпись к изображению' : 'Write image caption',
-      blockUploadPlaceholderText: ru ? 'или вставьте ссылку' : 'or paste link',
+      inlineUploadPlaceholderText: ru ? 'или вставьте ссылку' : zh ? '或粘贴链接' : 'or paste link',
+      blockCaptionPlaceholderText: ru ? 'Подпись к изображению' : zh ? '图片说明' : 'Write image caption',
+      blockUploadPlaceholderText: ru ? 'или вставьте ссылку' : zh ? '或粘贴链接' : 'or paste link',
     },
     [Crepe.Feature.CodeMirror]: {
-      searchPlaceholder: ru ? 'Поиск языка' : 'Search language',
-      copyText: ru ? 'Копировать' : 'Copy',
-      noResultText: ru ? 'Ничего не найдено' : 'No result',
+      searchPlaceholder: ru ? 'Поиск языка' : zh ? '搜索语言' : 'Search language',
+      copyText: ru ? 'Копировать' : zh ? '复制' : 'Copy',
+      noResultText: ru ? 'Ничего не найдено' : zh ? '没有结果' : 'No result',
       previewToggleText: (previewOnlyMode: boolean) =>
-        previewOnlyMode ? (ru ? 'Изменить' : 'Edit') : (ru ? 'Скрыть' : 'Hide'),
+        previewOnlyMode
+          ? ru
+            ? 'Изменить'
+            : zh
+              ? '编辑'
+              : 'Edit'
+          : ru
+            ? 'Скрыть'
+            : zh
+              ? '隐藏'
+              : 'Hide',
     },
   };
 }

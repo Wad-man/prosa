@@ -168,6 +168,7 @@ const els = {
   settingsLangLabel: $('settings-lang-label'),
   settingsLangRu: $('settings-lang-ru') as HTMLButtonElement,
   settingsLangEn: $('settings-lang-en') as HTMLButtonElement,
+  settingsLangZh: $('settings-lang-zh') as HTMLButtonElement,
   settingsThemeLabel: $('settings-theme-label'),
   settingsThemeLight: $('settings-theme-light') as HTMLButtonElement,
   settingsThemeDark: $('settings-theme-dark') as HTMLButtonElement,
@@ -2459,6 +2460,7 @@ function applyStaticTexts(): void {
   els.settingsLangLabel.textContent = t('settingsLangSection');
   els.settingsLangRu.textContent = t('langRu');
   els.settingsLangEn.textContent = t('langEn');
+  els.settingsLangZh.textContent = t('langZh');
   els.settingsThemeLabel.textContent = t('settingsThemeSection');
   els.settingsThemeLight.textContent = t('themeLight');
   els.settingsThemeDark.textContent = t('themeDark');
@@ -2480,6 +2482,7 @@ function applyStaticTexts(): void {
   // the pressed button mirrors the live language (#88)
   els.settingsLangRu.setAttribute('aria-pressed', String(getLang() === 'ru'));
   els.settingsLangEn.setAttribute('aria-pressed', String(getLang() === 'en'));
+  els.settingsLangZh.setAttribute('aria-pressed', String(getLang() === 'zh'));
   els.settingsClose.setAttribute('aria-label', t('closeTip'));
   tip(els.settingsClose, t('closeTip'));
   els.ccDontSave.textContent = t('dontSave');
@@ -3122,6 +3125,7 @@ async function init(): Promise<void> {
   });
   els.settingsLangRu.addEventListener('click', () => setLanguage('ru'));
   els.settingsLangEn.addEventListener('click', () => setLanguage('en'));
+  els.settingsLangZh.addEventListener('click', () => setLanguage('zh'));
   // #172: the theme segmented control — the wipe (#106) grows from the
   // pressed segment, same rule as the toolbar button
   const themeSegOrigin = (btn: HTMLElement): ThemeOrigin => {

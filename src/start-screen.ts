@@ -36,7 +36,8 @@ function shortDirOf(path: string): string | null {
 /** «сегодня, 10:42» / «вчера» / «3 окт.» — the concept's quiet date column. */
 function whenOf(ts: number): string {
   if (!Number.isFinite(ts) || ts <= 0) return '';
-  const lang = getLang() === 'ru' ? 'ru-RU' : 'en-US';
+  const l = getLang();
+  const lang = l === 'ru' ? 'ru-RU' : l === 'zh' ? 'zh-CN' : 'en-US';
   const d = new Date(ts);
   const now = new Date();
   const day = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
