@@ -1145,7 +1145,15 @@ async function saveFile(saveAs: boolean): Promise<void> {
   // line ending in the diff. The full-undo passthrough and the whole
   // untouched save keep savedRaw's bytes verbatim (converting those again
   // would double every \r — savedRaw already carries the file's endings).
-  if (!passthrough && fileEol === 'crlf') md = md.replace(/\n/g, '\r\n');
+  //
+  // The composed text is NOT all LF: the #33 front-matter record and the
+  // #83 unparsed prefix ride along as the file's raw bytes (a CRLF file
+  // keeps its CRLFs inside them). A blind \n→\r\n would turn each of those
+  // into \r\r\n (review BLOCK, round 1), so the pass runs twice: every \n
+  // gains a \r, then every doubled \r collapses back — raw CRLF blocks
+  // survive byte-exact while genuine LF becomes CRLF. No lookbehind: the
+  // build targets engines without it (R-067).
+  if (!passthrough && fileEol === 'crlf') md = md.replace(/\n/g, '\r\n').replace(/\r\r\n/g, '\r\n');
   let path = filePath;
   if (path === null || saveAs) {
     const defaultName = filePath === null ? (fileSuggestion ?? `${t('untitled')}.md`) : fileName();
