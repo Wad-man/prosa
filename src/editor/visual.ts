@@ -7,8 +7,9 @@ import { EditorState, Prec, type Extension } from '@codemirror/state';
 import { tags as t } from '@lezer/highlight';
 import { commandsCtx, remarkStringifyOptionsCtx, schemaCtx, SchemaReady, SerializerReady, serializerCtx, editorViewCtx } from '@milkdown/kit/core';
 import type { MilkdownPlugin } from '@milkdown/kit/ctx';
-import type { NodeType, Node as ProseNode } from '@milkdown/kit/prose/model';
+import type { NodeType, Node as ProseNode, Slice as ProseMirrorSlice } from '@milkdown/kit/prose/model';
 import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
+import { dropPoint } from '@milkdown/kit/prose/transform';
 import { Decoration, DecorationSet, type EditorView as ProseMirrorView } from '@milkdown/kit/prose/view';
 import { isHistoryTransaction } from '@milkdown/kit/prose/history';
 import { headingIdGenerator } from '@milkdown/kit/preset/commonmark';
@@ -1181,6 +1182,9 @@ export class VisualEditor {
   private lastMd: string | null = null;
   // true only for the ticks inside setMarkdown's own replace dispatch
   private applyingReplace = false;
+  // #45: the live ProseMirror view — the drop capture handler below needs
+  // synchronous access across Crepe rebuilds (re-set on every create)
+  private pmView: ProseMirrorView | null = null;
 
   // The link-edit tooltip's own Escape handler sits on its <input> (and stops
   // propagation there), but after Ctrl+K the focus can remain in the editor —
@@ -1582,6 +1586,79 @@ export class VisualEditor {
       },
       true,
     );
+
+    // #45: Crepe's drop-indicator plugin (prosemirror-drop-indicator) owns a
+    // handleDrop prop that intercepts EVERY drop — its getTarget only knows
+    // top-level block seams, so a text selection dragged into the middle of
+    // another paragraph lands on the nearest seam (the word jumps out into
+    // its own paragraph while the text reads unchanged — the move looks like
+    // a no-op), and its `return true` swallows the event before
+    // prosemirror-view's own text-drop path can run. Same-paragraph drops
+    // work, which is why the defect hid behind the #15 block-handle removal.
+    //
+    // Fix: for selection drags (view.dragging set without a node — block
+    // drags and external drops don't match) run prosemirror-view's stock
+    // drop logic ourselves and stop the event in the capture phase, so the
+    // indicator's prop never sees it. dropPoint comes from
+    // prosemirror-transform's public API; everything else mirrors
+    // handleDrop's stock tail (transformPasted → deleteSelection for moves →
+    // replaceRange at the mapped pos → selection at the insert end).
+    document.addEventListener(
+      'drop',
+      (e) => {
+        const view = this.pmView;
+        if (!view || this.readonly || !(e instanceof DragEvent)) return;
+        if (!(e.target instanceof Element) || !view.dom.contains(e.target)) return;
+        // kit's view typings omit `node` (the block-handle drag marker) —
+        // narrow locally; we only need its truthiness
+        const dragging = view.dragging as {
+          slice: ProseMirrorSlice;
+          move: boolean;
+          node?: unknown;
+        } | null;
+        // block-handle drags (node set) keep the indicator's block flow;
+        // no dragging = external (OS files) — the app-level window drop
+        // handler owns those
+        if (!dragging || dragging.node) return;
+        const coords = { left: e.clientX, top: e.clientY };
+        const eventPos = view.posAtCoords(coords);
+        if (!eventPos) return;
+        const $mouse = view.state.doc.resolve(eventPos.pos);
+        let slice = dragging.slice;
+        view.someProp('transformPasted', (f) => {
+          slice = f(slice, view, false);
+        });
+        if (!slice) return;
+        // stock dragMoves: on Windows/Linux Ctrl means copy, on Mac Alt
+        const isMac = /Mac/.test(navigator.userAgent);
+        const move = !e[isMac ? 'altKey' : 'ctrlKey'];
+
+        e.preventDefault();
+        e.stopPropagation();
+        const insertPos = dropPoint(view.state.doc, $mouse.pos, slice) ?? $mouse.pos;
+        const tr = view.state.tr;
+        if (move) tr.deleteSelection();
+        const pos = tr.mapping.map(insertPos);
+        const isNode =
+          slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1;
+        const firstChild = isNode ? slice.content.firstChild : null;
+        if (isNode && firstChild) tr.replaceRangeWith(pos, pos, firstChild);
+        else tr.replaceRange(pos, pos, slice);
+        // a drop that lands back on its own content changes nothing — the
+        // event is already swallowed above, just skip the empty transaction
+        if (tr.doc.eq(view.state.doc)) return;
+        const $pos = tr.doc.resolve(pos);
+        const after = tr.mapping.maps[tr.mapping.maps.length - 1];
+        let end = pos;
+        after.forEach((_from, _to, _newFrom, newTo) => {
+          end = newTo;
+        });
+        tr.setSelection(TextSelection.between($pos, tr.doc.resolve(end)));
+        view.focus();
+        view.dispatch(tr.setMeta('uiEvent', 'drop'));
+      },
+      true,
+    );
   }
 
   async create(
@@ -1870,6 +1947,7 @@ export class VisualEditor {
     await this.crepe.create();
     this.lastMd = defaultValue;
     this.crepe.editor.action((ctx) => {
+      this.pmView = ctx.get(editorViewCtx) as unknown as ProseMirrorView;
       ctx.get(listenerCtx).markdownUpdated(() => {
         // a user edit (typing, paste, drop) invalidates the lastMd memo —
         // setMarkdown's own replace raises applyingReplace and keeps it
@@ -1917,6 +1995,9 @@ export class VisualEditor {
       await this.crepe?.destroy();
       // the memo is dead along with the instance it described
       this.lastMd = null;
+      // the view is dead with the editor — the drop handler must not touch
+      // a stale one before create() re-arms it (#45)
+      this.pmView = null;
       // destroy unmounts the ProseMirror DOM; clear any leftovers so the
       // new instance mounts into a clean root
       this.root.replaceChildren();
