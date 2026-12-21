@@ -45,7 +45,7 @@ jobs:
           open=$(gh issue list -R "$REPO" --state open --limit 200 --json number,title --jq \
             ".[] | select(.title == \"$TITLE\") | .number" | head -1)
           if [ -n "$open" ]; then
-            gh issue comment "$open" --body "$(printf '%b' "$BODY")"
+            gh issue comment "$open" -R "$REPO" --body "$(printf '%b' "$BODY")"
           else
             gh issue create -R "$REPO" --title "$TITLE" --body "$(printf '%b' "$BODY")" --label "dependencies"
           fi
