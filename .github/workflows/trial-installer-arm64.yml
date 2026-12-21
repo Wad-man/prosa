@@ -1,19 +1,21 @@
-name: Trial installer probe 3 (Windows ARM64)
+name: Trial installer probe 4 (Windows ARM64)
 
-# One-off for #189, third run. The first one (run 50859927347) showed the
-# passive (/P) ARM64 installer not finishing in 120 s over an installed x64
-# build; the second one (run 50863916593) had every passive mode finish in
-# 1-3 s. The one difference: in the first run the x64 build had been
-# launched and killed right before the install, and the probe kept the
-# handle of the killed process. A process object that is exited but still
-# referenced keeps its image file in use, so the old uninstaller the
-# passive reinstall starts could not delete prosa.exe. This run repeats
-# that order with the handle kept (F) and with the handle released (G),
-# and reports whether prosa.exe is in use at each step.
-# An installer that does not exit in time gets its process tree and visible
-# windows listed, a screenshot taken, and the tree killed. No build here:
-# the ARM64 installer is the CI artifact of PR #204, the x64 one is the
-# published v0.3.5-rc.1. Pinned to this repository. Run steps are pwsh.
+# One-off for #189, fourth run. Run 3 showed what the passive (/P) reinstall
+# of the same version waits for: the OLD uninstaller, started by the new
+# installer with '/P _=<dir>', has an 'Installer Language' dialog open. Per
+# the NSIS template (tauri-cli 2.12.1) the uninstaller asks for a language
+# whenever HKCU\Software\<publisher>\ProsaMD has no 'Installer Language'
+# value and the uninstaller is not silent; the installer never writes that
+# value, because displayLanguageSelector is off. What run 3 left open: run 2
+# had the same '/P' reinstall finish in 1 s twice. This run replays both
+# orders and logs three things at every step: the language value, every
+# start of uninstall.exe (a runspace polls the process list), and on a
+# timeout the process tree, its windows and a screenshot. It also sets the
+# value once to see the same command finish, checks the same '/P' reinstall
+# from x64 to x64, and the updater's '/P /UPDATE', which must never start
+# the old uninstaller. No build here: the ARM64 installer is the CI artifact
+# of PR #204, the x64 one is the published v0.3.5-rc.1. Pinned to this
+# repository. Run steps are pwsh.
 
 on:
   push:
@@ -162,9 +164,66 @@ jobs:
             Stop-Process -Id $RootId -Force -ErrorAction SilentlyContinue
           }
 
+          # A runspace that logs every start of uninstall.exe into a queue.
+          # Whether the new installer ran the old uninstaller at all is the
+          # first thing to know about a '/P' reinstall: it decides if the
+          # language dialog can come up. The streams of a running pipeline
+          # block on reading, hence the queue; the loop ends on a marker
+          # file.
+          $stopFile = Join-Path $PWD 'probe-stop'
+          $starts = [Collections.Concurrent.ConcurrentQueue[string]]::new()
+          $poll = [powershell]::Create()
+          $null = $poll.AddScript({
+            param($StopFile, $Log)
+            $known = [Collections.Generic.HashSet[string]]::new()
+            while (-not (Test-Path $StopFile)) {
+              foreach ($proc in Get-CimInstance Win32_Process -Filter "Name='uninstall.exe'") {
+                if ($known.Add("$($proc.ProcessId)|$($proc.CreationDate)")) {
+                  $Log.Enqueue("$(Get-Date -Format HH:mm:ss.fff) uninstall.exe pid $($proc.ProcessId) parent $($proc.ParentProcessId) : $($proc.CommandLine)")
+                }
+              }
+              Start-Sleep -Milliseconds 150
+            }
+          }).AddArgument($stopFile).AddArgument($starts)
+          $null = $poll.BeginInvoke()
+          function Drain([string]$Label) {
+            Start-Sleep -Milliseconds 500
+            $line = $null
+            $any = $false
+            while ($starts.TryDequeue([ref]$line)) { $any = $true; Say "  poll, $Label : $line" }
+            if (-not $any) { Say "  poll, $Label : no start of uninstall.exe" }
+          }
+
           $installDir = Join-Path $env:LOCALAPPDATA 'ProsaMD'
           $app = Join-Path $installDir 'prosa.exe'
           $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProsaMD'
+          # The template's uninstaller reads "Installer Language" from
+          # HKCU\Software\<publisher>\ProsaMD and asks for a language when
+          # the value is missing.
+          function LangKeys {
+            Get-ChildItem 'HKCU:\Software' -ErrorAction SilentlyContinue |
+              ForEach-Object { "HKCU:\Software\$($_.PSChildName)\ProsaMD" } |
+              Where-Object { Test-Path $_ }
+          }
+          function LangState([string]$Label) {
+            $keys = @(LangKeys)
+            if (-not $keys.Count) { Say "  language value, $Label : no Software\<publisher>\ProsaMD key"; return }
+            $script:langKey = $keys[0]
+            foreach ($key in $keys) {
+              $value = (Get-ItemProperty $key -ErrorAction SilentlyContinue).'Installer Language'
+              Say ('  language value, {0} : {1} -> ''{2}''' -f $Label, $key, $value)
+            }
+          }
+          function SetLanguageValue([string]$Value) {
+            if (-not $script:langKey) { LangState 'lookup' }
+            if (-not $script:langKey) { Say '  no language key to write to'; return }
+            if ($Value) {
+              if (-not (Test-Path $script:langKey)) { New-Item -Path $script:langKey -Force | Out-Null }
+              New-ItemProperty -Path $script:langKey -Name 'Installer Language' -PropertyType String -Value $Value -Force | Out-Null
+            } else {
+              Remove-ItemProperty -Path $script:langKey -Name 'Installer Language' -ErrorAction SilentlyContinue
+            }
+          }
           function InstalledState([string]$Label) {
             $version = (Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion
             $machine = if (Test-Path $app) { PeMachine $app } else { 'missing' }
@@ -178,11 +237,13 @@ jobs:
               $code = $p.ExitCode
               Say ('  {0} : {1} {2} -> exit {3} in {4} s' -f $Label, [IO.Path]::GetFileName($Setup), $Arguments, $code, [int]$watch.Elapsed.TotalSeconds)
               $p.Dispose()
+              Drain $Label
               return ($code -eq 0)
             }
             Describe $p.Id "$Label : $([IO.Path]::GetFileName($Setup)) $Arguments did not exit in $TimeoutSeconds s"
             KillTree $p.Id
             Start-Sleep -Seconds 2
+            Drain $Label
             return $false
           }
           function Remove-Installed {
@@ -200,10 +261,9 @@ jobs:
             if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force -ErrorAction SilentlyContinue }
             Remove-Item $uninstKey -Recurse -Force -ErrorAction SilentlyContinue
             Say "  after cleanup: prosa.exe $(if (Test-Path $app) { 'still present' } else { 'gone' })"
+            Drain 'cleanup'
           }
-          # -KeepHandle leaves the Process object of the killed app alive
-          # in $script:held, the way the first probe did by accident
-          function Launch([string]$Label, [switch]$KeepHandle) {
+          function Launch([string]$Label) {
             $p = Start-Process -FilePath $app -PassThru
             $null = $p.Handle
             Start-Sleep -Seconds 20
@@ -215,8 +275,8 @@ jobs:
             }
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             $p.WaitForExit(10000) | Out-Null
+            $p.Dispose()
             Start-Sleep -Seconds 3
-            if ($KeepHandle) { $script:held = $p } else { $p.Dispose() }
           }
 
           $arm64Setup = (Get-ChildItem arm64 -Recurse -Filter '*_arm64-setup.exe' | Select-Object -First 1).FullName
@@ -225,40 +285,75 @@ jobs:
           $ri = [System.Runtime.InteropServices.RuntimeInformation]
           Say "image $env:ImageOS / $env:ImageVersion, OS $($ri::OSArchitecture), pwsh $(PeMachine (Get-Process -Id $PID).Path)"
 
-          Say '=== F. x64 installed, launched and killed with its handle kept, then ARM64 /P at once'
+          Say '=== P. fresh image: ARM64 /P is the first install (the order of run 2)'
           Remove-Installed
-          if (-not (Install $x64Setup '/S' 'F1')) { throw 'F1: x64 install failed' }
+          LangState 'fresh image'
+          if (-not (Install $arm64Setup '/P' 'P1')) { throw 'P1: the passive install did not finish' }
           Start-Sleep -Seconds 3
-          InstalledState 'F1'
-          Say "  prosa.exe before the launch: $(InUse $app)"
-          Launch 'F1 x64 build' -KeepHandle
-          Say "  prosa.exe after the kill: $(InUse $app)"
-          $null = Install $arm64Setup '/P' 'F2'
-          Start-Sleep -Seconds 2
-          InstalledState 'F2'
-          $held = $script:held
-          if ($held) {
-            Say ('  handle of the killed app: HasExited {0}' -f $held.HasExited)
-            $held.Dispose()
-            Start-Sleep -Seconds 1
-            Say "  prosa.exe after releasing that handle: $(InUse $app)"
-          }
+          InstalledState 'P1'
+          LangState 'after P1'
 
-          Say '=== G. the same order, the handle released before the install'
+          Say '=== I. x64 installed silently, ARM64 /P of the same version at once (the order of run 2, scenario B)'
           Remove-Installed
-          if (-not (Install $x64Setup '/S' 'G1')) { throw 'G1: x64 install failed' }
+          LangState 'after the silent uninstall'
+          if (-not (Install $x64Setup '/S' 'I1')) { throw 'I1: x64 install failed' }
           Start-Sleep -Seconds 3
-          InstalledState 'G1'
-          Launch 'G1 x64 build'
-          Say "  prosa.exe after the kill: $(InUse $app)"
-          if (Install $arm64Setup '/P' 'G2') {
+          InstalledState 'I1'
+          if (-not (Install $arm64Setup '/P' 'I2')) {
+            LangState 'after the hang'
+            SetLanguageValue 'English'
+            LangState 'after setting the value'
+            $null = Install $arm64Setup '/P' 'I3'
             Start-Sleep -Seconds 3
-            InstalledState 'G2'
-            Launch 'G2 ARM64 over x64'
+            InstalledState 'I3'
+          } else {
+            Start-Sleep -Seconds 3
+            InstalledState 'I2'
           }
 
-          Say '=== H. uninstall'
+          Say '=== J. control x64 -> x64: launched, then x64 /P of the same version (the order of run 3)'
           Remove-Installed
+          SetLanguageValue ''
+          LangState 'before J'
+          if (-not (Install $x64Setup '/S' 'J1')) { throw 'J1: x64 install failed' }
+          Start-Sleep -Seconds 3
+          InstalledState 'J1'
+          Launch 'J1 x64 build'
+          $null = Install $x64Setup '/P' 'J2'
+
+          Say '=== K. updater path: launched, then ARM64 /P /UPDATE of the same version'
+          Remove-Installed
+          SetLanguageValue ''
+          LangState 'before K'
+          if (-not (Install $x64Setup '/S' 'K1')) { throw 'K1: x64 install failed' }
+          Start-Sleep -Seconds 3
+          InstalledState 'K1'
+          Launch 'K1 x64 build'
+          if (Install $arm64Setup '/P /UPDATE' 'K2') {
+            Start-Sleep -Seconds 3
+            InstalledState 'K2'
+            Launch 'K2 ARM64 over x64'
+          }
+
+          Say '=== L. the minimal case twice more: x64 /S, ARM64 /P of the same version, no launch'
+          foreach ($name in 'L1', 'L2') {
+            Remove-Installed
+            SetLanguageValue ''
+            LangState "before $name"
+            if (-not (Install $x64Setup '/S' "$name x64")) { throw "$name : x64 install failed" }
+            Start-Sleep -Seconds 3
+            $null = Install $arm64Setup '/P' "$name ARM64 /P"
+          }
+
+          Say '=== M. uninstall'
+          Remove-Installed
+          LangState 'at the end'
+
+          New-Item -ItemType File -Path $stopFile -Force | Out-Null
+          $deadline = [DateTime]::Now.AddSeconds(10)
+          while ($poll.InvocationStateInfo.State -eq 'Running' -and [DateTime]::Now -lt $deadline) { Start-Sleep -Milliseconds 200 }
+          Say "poll pipeline at the end: $($poll.InvocationStateInfo.State)"
+          $poll.Dispose()
 
           $lines | Out-File -FilePath probe-report.txt -Encoding utf8
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
