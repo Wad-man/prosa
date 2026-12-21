@@ -1,0 +1,188 @@
+name: Trial installer probe (Windows ARM64)
+
+# One-off for #189, a follow-up to the #187 trial: what the NSIS installer
+# does about WebView2 on Windows on ARM, which WebView2 process the started
+# app gets, and an ARM64 install over an installed x64 build. No build here:
+# the ARM64 installer is the CI artifact of PR #204, the x64 one is the
+# published v0.3.5-rc.1. Pinned to this repository. Run steps are PowerShell 7
+# (pwsh): they read PE headers and the registry and start processes.
+#
+# The installer template's WebView2 check (tauri-cli 2.12.1, installer.nsi):
+# the installer is an x86 process, so on a 64-bit OS it reads
+#   HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5} pv
+# then HKCU\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5} pv
+# and downloads the bootstrapper only when both are empty.
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  probe:
+    name: Installer on windows-11-arm
+    if: github.repository == 'Wad-man/prosa'
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: prosa-windows-arm64
+          run-id: 50854804615
+          github-token: ${{ github.token }}
+          path: arm64
+      - name: Get the published x64 installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.3.5-rc.1 -R Wad-man/prosa -p '*_x64-setup.exe' -D x64
+
+      - name: Probe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lines = [Collections.Generic.List[string]]::new()
+          function Say([string]$Text) { $lines.Add($Text); Write-Host $Text }
+
+          # PE header: 4 bytes past the e_lfanew offset -> the machine
+          function PeMachine([string]$Path) {
+            $fs = [IO.File]::OpenRead($Path)
+            try {
+              $br = [IO.BinaryReader]::new($fs)
+              $fs.Position = 0x3C
+              $pe = $br.ReadInt32()
+              $fs.Position = $pe + 4
+              $machine = $br.ReadUInt16()
+            } finally { $fs.Dispose() }
+            $name = switch ($machine) { 0x014C { 'x86' } 0x8664 { 'x64' } 0xAA64 { 'ARM64' } default { '?' } }
+            '{0} ({1:X4})' -f $name, $machine
+          }
+          function MachineOf($Process) {
+            if ($Process.ExecutablePath -and (Test-Path $Process.ExecutablePath)) { PeMachine $Process.ExecutablePath } else { '?' }
+          }
+          # Registry32 is the view an x86 process gets: SOFTWARE\Microsoft is
+          # redirected to WOW6432Node there, which is what the installer sees.
+          function RegValue([string]$Hive, [string]$View, [string]$Sub, [string]$Name) {
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive, [Microsoft.Win32.RegistryView]$View)
+            try {
+              $key = $base.OpenSubKey($Sub)
+              if ($key) { $key.GetValue($Name) }
+            } finally { $base.Dispose() }
+          }
+          $guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function WebView2State([string]$Label) {
+            Say "--- WebView2 runtime: $Label"
+            foreach ($view in 'Registry64', 'Registry32') {
+              foreach ($hive in 'LocalMachine', 'CurrentUser') {
+                $pv = RegValue $hive $view "SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid" 'pv'
+                Say ('  {0,-11} {1,-11} SOFTWARE\Microsoft\EdgeUpdate\Clients\{{...}} pv = ''{2}''' -f $hive, $view, $pv)
+              }
+              $pv = RegValue 'LocalMachine' $view "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$guid" 'pv'
+              Say ('  {0,-11} {1,-11} SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{{...}} pv = ''{2}''' -f 'LocalMachine', $view, $pv)
+            }
+            $roots = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application",
+              "${env:ProgramFiles}\Microsoft\EdgeWebView\Application",
+              "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application"
+            foreach ($root in $roots) {
+              Get-ChildItem $root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                $exe = Join-Path $_.FullName 'msedgewebview2.exe'
+                $what = if (Test-Path $exe) { PeMachine $exe } else { 'no msedgewebview2.exe' }
+                Say "  $($_.FullName)  $what"
+              }
+            }
+          }
+
+          $installDir = Join-Path $env:LOCALAPPDATA 'ProsaMD'
+          $app = Join-Path $installDir 'prosa.exe'
+          $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProsaMD'
+          function InstalledState([string]$Label) {
+            $version = (Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion
+            $machine = if (Test-Path $app) { PeMachine $app } else { 'missing' }
+            Say "  installed after $Label : prosa.exe $machine, DisplayVersion '$version'"
+          }
+          function Install([string]$Setup, [string]$Arguments, [string]$Label, [int]$TimeoutSeconds = 180) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $Setup -ArgumentList $Arguments -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              Say "  $Label : installer did not finish in $TimeoutSeconds s, killed"
+              return $false
+            }
+            $setupName = [IO.Path]::GetFileName($Setup)
+            Say ('  {0} : {1} {2} -> exit {3} in {4} s' -f $Label, $setupName, $Arguments, $p.ExitCode, [int]$watch.Elapsed.TotalSeconds)
+            return ($p.ExitCode -eq 0)
+          }
+          function Remove-Installed {
+            $uninstall = Join-Path $installDir 'uninstall.exe'
+            if (-not (Test-Path $uninstall)) { Say '  nothing to uninstall'; return }
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            Start-Process -FilePath $uninstall -ArgumentList '/S' | Out-Null
+            $deadline = [DateTime]::Now.AddSeconds(90)
+            while ((Test-Path $app) -and [DateTime]::Now -lt $deadline) { Start-Sleep -Seconds 2 }
+            $what = if (Test-Path $app) { 'still present' } else { 'removed' }
+            Say ('  uninstall.exe /S : prosa.exe {0} after {1} s' -f $what, [int]$watch.Elapsed.TotalSeconds)
+            Get-Process prosa, uninstall, Au_ -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          function Launch([string]$Label) {
+            $p = Start-Process -FilePath $app -PassThru
+            Start-Sleep -Seconds 20
+            $p.Refresh()
+            if ($p.HasExited) {
+              Say "  $Label : prosa.exe exited within 20 s, code $($p.ExitCode)"
+            } else {
+              $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)")
+              Say ('  {0} : pid {1}, window handle {2}, title ''{3}'', prosa.exe {4}' -f $Label, $p.Id, $p.MainWindowHandle, $p.MainWindowTitle, (PeMachine $app))
+              Say ('     children: {0}' -f (($children | ForEach-Object { $_.Name }) -join ', '))
+            }
+            Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | ForEach-Object {
+              Say ('     msedgewebview2 pid {0} parent {1} : {2} {3}' -f $_.ProcessId, $_.ParentProcessId, (MachineOf $_), $_.ExecutablePath)
+            }
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            $p.WaitForExit(10000) | Out-Null
+            Start-Sleep -Seconds 3
+            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+
+          $arm64Setup = (Get-ChildItem arm64 -Recurse -Filter '*_arm64-setup.exe' | Select-Object -First 1).FullName
+          $x64Setup = (Get-ChildItem x64 -Filter '*_x64-setup.exe' | Select-Object -First 1).FullName
+          if (-not $arm64Setup -or -not $x64Setup) { throw "installers not found: arm64='$arm64Setup' x64='$x64Setup'" }
+          $ri = [System.Runtime.InteropServices.RuntimeInformation]
+          Say "image $env:ImageOS / $env:ImageVersion, OS $($ri::OSArchitecture), pwsh $(PeMachine (Get-Process -Id $PID).Path)"
+          Say "arm64 installer: $([IO.Path]::GetFileName($arm64Setup)) $(PeMachine $arm64Setup)"
+          Say "x64 installer: $([IO.Path]::GetFileName($x64Setup)) $(PeMachine $x64Setup)"
+
+          Say '=== A. fresh ARM64 install (silent)'
+          WebView2State 'before'
+          if (-not (Install $arm64Setup '/S' 'A')) { throw 'A: installer failed' }
+          Start-Sleep -Seconds 3
+          InstalledState 'A'
+          WebView2State 'after A'
+          Launch 'A fresh ARM64'
+
+          Say '=== B. the x64 build on the same ARM64 system, then the ARM64 installer over it'
+          Remove-Installed
+          if (-not (Install $x64Setup '/S' 'B1')) { throw 'B1: installer failed' }
+          Start-Sleep -Seconds 3
+          InstalledState 'B1'
+          WebView2State 'after B1'
+          Launch 'B1 x64 build'
+          $done = Install $arm64Setup '/P' 'B2' 120
+          if (-not $done) { $done = Install $arm64Setup '/S' 'B2 fallback' }
+          if (-not $done) { throw 'B2: installer failed' }
+          Start-Sleep -Seconds 3
+          InstalledState 'B2'
+          WebView2State 'after B2'
+          Launch 'B2 ARM64 over x64'
+
+          Say '=== C. uninstall'
+          Remove-Installed
+
+          $lines | Out-File -FilePath probe-report.txt -Encoding utf8
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-installer-probe
+          path: probe-report.txt
+          if-no-files-found: error
