@@ -42,7 +42,7 @@
     "@tauri-apps/cli": "^2",
     "patch-package": "^8.0.1",
     "typescript": "~6.0.3",
-    "vite": "^8.3.3"
+    "vite": "^8.3.7"
   },
   "overrides": {
     "katex": "^0.18.10"
