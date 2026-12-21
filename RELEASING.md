@@ -35,11 +35,10 @@
    ```
 
 4. Workflow [`release.yml`](.github/workflows/release.yml) соберёт подписанные
-   пакеты и создаст **черновик** релиза в этом репозитории:
-   установщик NSIS + его подпись `.sig` (для NSIS установщик и есть пакет
-   обновления), portable exe и `latest.json` (скрипт
-   `scripts/make-updater-json.mjs` сверяет тег с версией в конфигах и падает
-   при несовпадении).
+   пакеты и создаст **черновик** релиза в этом репозитории: установщики NSIS
+   + их подписи `.sig` (для NSIS установщик и есть пакет обновления),
+   portable exe и `latest.json` (скрипт `scripts/make-updater-json.mjs`
+   сверяет тег с версией в конфигах и падает при несовпадении).
 5. В черновике заполнить RU/EN заметки и опубликовать (RC — обязательно
    с галкой pre-release). С этого момента приложение видит обновление:
    `releases/latest/download/latest.json`.
@@ -64,6 +63,16 @@
    в dpkg), поэтому переход с кандидата на стабильную — понижение: в заметках
    RC нужна строка вида
    `sudo apt install --allow-downgrades ./ProsaMD_X.Y.Z_amd64.deb`.
+
+   Windows выходит двумя сборками — x64 и ARM64 (#188): в черновике два
+   установщика (`*_x64-setup.exe`, `*_arm64-setup.exe`), два portable exe,
+   в `latest.json` ключи `windows-x86_64` и `windows-aarch64`. Установленная
+   x64-версия обновляется x64-сборкой и не переходит на ARM64 сама — в заметки
+   включать строку «для Windows на ARM нужна сборка ARM64». Устройства на ARM
+   у команды нет: CI собирает и запускает ARM64-сборку на раннере
+   `windows-11-arm` (процесс жив, окно показано, заголовок от фронта, есть
+   процесс WebView2); поведение WebView2, перетаскивание и печать проверяет
+   ручной чек-лист «Windows ARM64» в `/prosa-qa`, когда появится устройство.
 
 Установленная вручную сборка обновляется при запуске (тихо) или по клику по
 версии в статусной строке. У пользователей версии ≤ 0.1.3 автообновления нет —
@@ -140,4 +149,14 @@ gh release create vX.Y.Z --repo Wad-man/prosa-releases \
 export PATH="$HOME/.cargo/bin:$PATH"
 TAURI_SIGNING_PRIVATE_KEY="$(cat src-tauri/keys/prosa-updater.key)" npx tauri build
 node scripts/make-updater-json.mjs vX.Y.Z   # сгенерирует latest.json и распечатает URL
+```
+
+Windows ARM64 (нужна цель `rustup target add aarch64-pc-windows-msvc` и
+компонент VS «MSVC v143 — C++ ARM64 build tools»):
+
+```bash
+TAURI_SIGNING_PRIVATE_KEY="$(cat src-tauri/keys/prosa-updater.key)" \
+  npx tauri build --target aarch64-pc-windows-msvc
+node scripts/make-updater-json.mjs vX.Y.Z \
+  --nsis-arm64 src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis
 ```

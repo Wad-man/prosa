@@ -61,7 +61,7 @@ Tauri 2 вместо Electron, установщик ~4 МБ, без аккаун
 
 | Платформа | Как |
 | --- | --- |
-| **Windows** 10/11 x64 | Запустите `ProsaMD_<версия>_x64-setup.exe` (установщик ~4 МБ) или используйте переносной `*-portable-x64.exe` (~8 МБ). Установщик пока без подписи, SmartScreen может предупредить: **Подробнее → Выполнить в любом случае**. |
+| **Windows** 10/11 x64 / ARM64 | Запустите `ProsaMD_<версия>_x64-setup.exe` (установщик ~4 МБ) или используйте переносной `*-portable-x64.exe` (~8 МБ); для Windows на ARM — файлы `_arm64-setup.exe` / `*-portable-arm64.exe`. Установщик пока без подписи, SmartScreen может предупредить: **Подробнее → Выполнить в любом случае**. |
 | **Linux** x64 / ARM64 | Ubuntu/Debian: `sudo apt install ./ProsaMD_*_amd64.deb` (ARM64 — `*_arm64.deb`); ставит иконку в лаунчер и ассоциации `.md`. Прочие дистрибутивы: сделайте `*.AppImage` исполняемым и запустите. |
 | **macOS** | Отдельная downstream-версия: [Wad-man/prosa-mac](https://github.com/Wad-man/prosa-mac). |
 | **iOS / Android** | Планируется в v0.4. |

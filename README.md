@@ -61,7 +61,7 @@ Download the latest version from [Releases](https://github.com/Wad-man/prosa/rel
 
 | Platform | How |
 | --- | --- |
-| **Windows** 10/11 x64 | Run `ProsaMD_<version>_x64-setup.exe` (~4 MB installer) or use the portable `*-portable-x64.exe` (~8 MB). The installer is not signed yet, so SmartScreen may warn: **More info → Run anyway**. |
+| **Windows** 10/11 x64 / ARM64 | Run `ProsaMD_<version>_x64-setup.exe` (~4 MB installer) or use the portable `*-portable-x64.exe` (~8 MB); on Windows on ARM take the `_arm64-setup.exe` / `*-portable-arm64.exe` files. The installer is not signed yet, so SmartScreen may warn: **More info → Run anyway**. |
 | **Linux** x64 / ARM64 | Ubuntu/Debian: `sudo apt install ./ProsaMD_*_amd64.deb` (ARM64 — `*_arm64.deb`); it adds the launcher icon and `.md` associations. Other distros: make the `*.AppImage` executable and run it. |
 | **macOS** | A separate downstream version: [Wad-man/prosa-mac](https://github.com/Wad-man/prosa-mac). |
 | **iOS / Android** | Planned for v0.4. |

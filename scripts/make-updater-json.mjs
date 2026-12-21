@@ -4,17 +4,20 @@
 // the .app.tar.gz tarball on macOS (Tauri 2 updates from the tarball, the
 // dmg stays a manual-install asset), and the AppImage on Linux.
 //
-// Windows is the mandatory baseline. macOS/Linux dirs are opt-in: without
+// Windows x64 is the mandatory baseline. The other dirs are opt-in: without
 // the flag the platform is simply skipped, so the script keeps working for
 // a pure-Windows release (this guarded the pipeline before the first
-// cross-platform tags). A flag that points to a missing dir is an error —
-// that means the pipeline lost its artifacts. The --macos flag outlived
-// this repository's macOS releases: it serves the prosa-mac fork, which
-// syncs this script (#121).
+// cross-platform tags) and leaves 'windows-x86_64' untouched for a tag
+// built before Windows ARM64 joined the release. A flag that points to a
+// missing dir is an error — that means the pipeline lost its artifacts.
+// The --macos flag outlived this repository's macOS releases: it serves
+// the prosa-mac fork, which syncs this script (#121).
 //
 // Usage: node scripts/make-updater-json.mjs <tag> [options]
 //   tag                    release tag; must match the app version (v0.1.4 <-> 0.1.4)
-//   --nsis <dir>           Windows NSIS dir (default src-tauri/target/release/bundle/nsis)
+//   --nsis <dir>           Windows x64 NSIS dir (default src-tauri/target/release/bundle/nsis)
+//   --nsis-arm64 <dir>     Windows ARM64 NSIS dir (the same relative path under
+//                          src-tauri/target/aarch64-pc-windows-msvc)
 //   --macos <dir>          macOS updater dir with *.app.tar.gz + .sig
 //                          (…/release/bundle/macos); ONE universal tarball
 //                          covers darwin-aarch64 + darwin-x86_64
@@ -39,11 +42,11 @@ const die = (msg) => {
 const args = process.argv.slice(2);
 const tag = args.shift();
 if (!tag) {
-  console.error('usage: node scripts/make-updater-json.mjs <tag> [--nsis <dir>] [--macos <dir>] [--appimage-x64 <dir>] [--appimage-arm64 <dir>] [--out <file>]');
+  console.error('usage: node scripts/make-updater-json.mjs <tag> [--nsis <dir>] [--nsis-arm64 <dir>] [--macos <dir>] [--appimage-x64 <dir>] [--appimage-arm64 <dir>] [--out <file>]');
   process.exit(1);
 }
 
-const OPTIONS = ['nsis', 'macos', 'appimage-x64', 'appimage-arm64', 'out'];
+const OPTIONS = ['nsis', 'nsis-arm64', 'macos', 'appimage-x64', 'appimage-arm64', 'out'];
 // every remaining arg must be "--name value" pairs — a bare positional is
 // almost certainly the old pre-flag call and must fail loudly, not write
 // to the default paths by accident
@@ -61,6 +64,7 @@ const opt = (name, fallback = undefined) => {
 };
 
 const nsisDir = opt('nsis', join(root, 'src-tauri/target/release/bundle/nsis'));
+const nsisArm64Dir = opt('nsis-arm64');
 const macosDir = opt('macos');
 const appimageX64Dir = opt('appimage-x64');
 const appimageArm64Dir = opt('appimage-arm64');
@@ -97,6 +101,13 @@ if (!existsSync(nsisDir)) die(`${nsisDir} not found — run a signed build first
 const platforms = {
   'windows-x86_64': findOne(nsisDir, `*_${version}_x64-setup.exe`),
 };
+
+if (nsisArm64Dir) {
+  if (!existsSync(nsisArm64Dir)) die(`--nsis-arm64 ${nsisArm64Dir} not found`);
+  // ARM64 installs read this key; an x64 install keeps updating from
+  // 'windows-x86_64' — the updater never switches architectures
+  platforms['windows-aarch64'] = findOne(nsisArm64Dir, `*_${version}_arm64-setup.exe`);
+}
 
 if (macosDir) {
   if (!existsSync(macosDir)) die(`--macos ${macosDir} not found`);

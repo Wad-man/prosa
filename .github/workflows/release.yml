@@ -1,11 +1,11 @@
 name: Release
 
-# Tag push (v*) builds signed bundles for Windows (NSIS + portable exe) and
-# Linux (x64/arm64 AppImages + debs) and creates a DRAFT release in this
-# repo (Wad-man/prosa). Edit the notes there and publish — the in-app
-# updater serves from the latest release of this repo. (≤0.1.7 clients
-# still poll Wad-man/prosa-releases; v0.1.8 was mirrored there once as a
-# transitional release, then that repo was frozen.)
+# Tag push (v*) builds signed bundles for Windows x64 and ARM64 (NSIS +
+# portable exe) and Linux (x64/arm64 AppImages + debs) and creates a DRAFT
+# release in this repo (Wad-man/prosa). Edit the notes there and publish —
+# the in-app updater serves from the latest release of this repo. (≤0.1.7
+# clients still poll Wad-man/prosa-releases; v0.1.8 was mirrored there once
+# as a transitional release, then that repo was frozen.)
 #
 # macOS releases moved to the dedicated prosa-mac repository (#121); every
 # job here is pinned to this repository so the fork's synced copy of this
@@ -53,6 +53,48 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
+          path: stage
+          if-no-files-found: error
+
+  # Windows ARM64 (#187, #188): the x64 job's steps on the native arm64
+  # runner with an explicit --target. Its own artifact and staging dir keep
+  # the two NSIS installers apart — make-updater-json.mjs wants exactly one
+  # file per mask. The updater switches architectures by its manifest keys:
+  # an x64 install keeps reading 'windows-x86_64', so it never receives the
+  # ARM64 package.
+  windows-arm64:
+    name: Windows release (arm64)
+    if: github.repository == 'Wad-man/prosa'
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+
+      - name: Build signed bundles
+        run: npx tauri build --target aarch64-pc-windows-msvc
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+
+      - name: Stage release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${GITHUB_REF_NAME#v}"
+          T="src-tauri/target/aarch64-pc-windows-msvc/release"
+          mkdir -p stage/nsis-arm64
+          cp "$T/bundle/nsis/"* stage/nsis-arm64/
+          cp "$T/prosa.exe" "stage/ProsaMD-v${V}-portable-arm64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-arm64
           path: stage
           if-no-files-found: error
 
@@ -138,7 +180,7 @@ jobs:
   # updater manifest from all signatures, creates the draft release once.
   release:
     name: Create draft release
-    needs: [windows, linux]
+    needs: [windows, windows-arm64, linux]
     if: github.repository == 'Wad-man/prosa'
     runs-on: ubuntu-latest
     permissions:
@@ -164,6 +206,7 @@ jobs:
 
           node scripts/make-updater-json.mjs "$TAG" \
             --nsis dist/nsis \
+            --nsis-arm64 dist/nsis-arm64 \
             --appimage-x64 dist/appimage-x64 \
             --appimage-arm64 dist/appimage-arm64 \
             --out dist/latest.json
@@ -177,6 +220,9 @@ jobs:
             dist/nsis/*_x64-setup.exe \
             dist/nsis/*.sig \
             "dist/ProsaMD-v${V}-portable-x64.exe" \
+            dist/nsis-arm64/*_arm64-setup.exe \
+            dist/nsis-arm64/*.sig \
+            "dist/ProsaMD-v${V}-portable-arm64.exe" \
             dist/appimage-x64/*.AppImage \
             dist/appimage-x64/*.sig \
             dist/appimage-arm64/*.AppImage \
