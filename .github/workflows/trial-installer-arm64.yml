@@ -1,22 +1,22 @@
-name: Trial installer probe (Windows ARM64)
+name: Trial installer probe 2 (Windows ARM64)
 
-# One-off for #189, a follow-up to the #187 trial: what the NSIS installer
-# does about WebView2 on Windows on ARM, which WebView2 process the started
-# app gets, and an ARM64 install over an installed x64 build. No build here:
-# the ARM64 installer is the CI artifact of PR #204, the x64 one is the
-# published v0.3.5-rc.1. Pinned to this repository. Run steps are PowerShell 7
-# (pwsh): they read PE headers and the registry and start processes.
-#
-# The installer template's WebView2 check (tauri-cli 2.12.1, installer.nsi):
-# the installer is an x86 process, so on a 64-bit OS it reads
-#   HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5} pv
-# then HKCU\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5} pv
-# and downloads the bootstrapper only when both are empty.
+# One-off for #189, second run. The first one (run 50859927347) showed the
+# passive (/P) ARM64 installer not finishing in 120 s over an installed x64
+# build, while /S replaced the build in 1 s. This run finds where /P stops
+# and which modes work:
+#   A  fresh ARM64 install, /P
+#   B  x64 0.3.5-rc.1 installed: ARM64 /P over it, then ARM64 "/P /UPDATE"
+#      (the arguments the in-app updater passes)
+#   C  x64 0.3.4 installed: ARM64 0.3.5-rc.1 /P over it (the upgrade path)
+#   D  control: x64 /P over x64 (same version, same architecture)
+# An installer that does not exit in time gets its process tree and visible
+# windows listed, a screenshot taken, and the tree killed. No build here: the
+# ARM64 installer is the CI artifact of PR #204, the x64 ones are published
+# releases. Pinned to this repository. Run steps are PowerShell 7 (pwsh).
 
 on:
   push:
     branches: ['trial/installer-arm64']
-  workflow_dispatch:
 
 defaults:
   run:
@@ -35,10 +35,12 @@ jobs:
           run-id: 50854804615
           github-token: ${{ github.token }}
           path: arm64
-      - name: Get the published x64 installer
+      - name: Get the published x64 installers
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v0.3.5-rc.1 -R Wad-man/prosa -p '*_x64-setup.exe' -D x64
+        run: |
+          gh release download v0.3.5-rc.1 -R Wad-man/prosa -p '*_x64-setup.exe' -D x64
+          gh release download v0.3.4 -R Wad-man/prosa -p '*_x64-setup.exe' -D x64-old
 
       - name: Probe
         run: |
@@ -62,6 +64,90 @@ jobs:
           function MachineOf($Process) {
             if ($Process.ExecutablePath -and (Test-Path $Process.ExecutablePath)) { PeMachine $Process.ExecutablePath } else { '?' }
           }
+          function AllProcesses { @(Get-CimInstance Win32_Process) }
+          # The root and everything below it, deepest last
+          function Tree([int]$RootId, $All) {
+            $ids = [Collections.Generic.List[int]]::new()
+            $ids.Add($RootId)
+            $grown = $true
+            while ($grown) {
+              $grown = $false
+              foreach ($proc in $All) {
+                if ($ids.Contains([int]$proc.ParentProcessId) -and -not $ids.Contains([int]$proc.ProcessId)) {
+                  $ids.Add([int]$proc.ProcessId)
+                  $grown = $true
+                }
+              }
+            }
+            , $ids
+          }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Text;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          public static class ProbeWindows {
+            delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            public static string[] Visible() {
+              var r = new List<string>();
+              EnumWindows(delegate(IntPtr h, IntPtr l) {
+                if (!IsWindowVisible(h)) return true;
+                var t = new StringBuilder(512); GetWindowText(h, t, 512);
+                var c = new StringBuilder(256); GetClassName(h, c, 256);
+                uint pid; GetWindowThreadProcessId(h, out pid);
+                r.Add(pid + "|" + c + "|" + t);
+                return true;
+              }, IntPtr.Zero);
+              return r.ToArray();
+            }
+          }
+          '@
+          function Shot([string]$Name) {
+            $file = $Name -replace '[^A-Za-z0-9]+', '-'
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [Windows.Forms.SystemInformation]::VirtualScreen
+              $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
+              $g = [Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+              New-Item -ItemType Directory -Force shots | Out-Null
+              $bmp.Save((Join-Path $PWD "shots/$file.png"), [Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose()
+              $bmp.Dispose()
+              Say "  screenshot shots/$file.png, screen $($b.Width)x$($b.Height)"
+            } catch { Say "  screenshot failed: $($_.Exception.Message)" }
+          }
+          function Describe([int]$RootId, [string]$Label) {
+            $all = AllProcesses
+            $ids = Tree $RootId $all
+            Say "  --- $Label : process tree under pid $RootId"
+            foreach ($proc in $all) {
+              if ($ids.Contains([int]$proc.ProcessId)) {
+                Say ('     {0} pid {1} parent {2} : {3} {4}' -f $proc.Name, $proc.ProcessId, $proc.ParentProcessId, (MachineOf $proc), $proc.CommandLine)
+              }
+            }
+            Say '  --- visible top-level windows: of the tree, and every dialog'
+            foreach ($w in [ProbeWindows]::Visible()) {
+              $parts = $w.Split('|', 3)
+              $ownerId = [int]$parts[0]
+              $owner = $all | Where-Object { $_.ProcessId -eq $ownerId } | Select-Object -First 1
+              if ($ids.Contains($ownerId) -or $parts[1] -eq '#32770') {
+                Say ('     pid {0} {1} : class {2}, title "{3}"' -f $ownerId, $owner.Name, $parts[1], $parts[2])
+              }
+            }
+            Shot $Label
+          }
+          function KillTree([int]$RootId) {
+            $ids = Tree $RootId (AllProcesses)
+            for ($i = $ids.Count - 1; $i -ge 1; $i--) { Stop-Process -Id $ids[$i] -Force -ErrorAction SilentlyContinue }
+            Stop-Process -Id $RootId -Force -ErrorAction SilentlyContinue
+          }
+
           # Registry32 is the view an x86 process gets: SOFTWARE\Microsoft is
           # redirected to WOW6432Node there, which is what the installer sees.
           function RegValue([string]$Hive, [string]$View, [string]$Sub, [string]$Name) {
@@ -97,34 +183,41 @@ jobs:
           $installDir = Join-Path $env:LOCALAPPDATA 'ProsaMD'
           $app = Join-Path $installDir 'prosa.exe'
           $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProsaMD'
+          $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\ProsaMD.lnk'
           function InstalledState([string]$Label) {
             $version = (Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion
             $machine = if (Test-Path $app) { PeMachine $app } else { 'missing' }
-            Say "  installed after $Label : prosa.exe $machine, DisplayVersion '$version'"
+            $link = if (Test-Path $shortcut) { 'present' } else { 'absent' }
+            Say "  installed after $Label : prosa.exe $machine, DisplayVersion '$version', Start menu shortcut $link"
           }
-          function Install([string]$Setup, [string]$Arguments, [string]$Label, [int]$TimeoutSeconds = 180) {
+          function Install([string]$Setup, [string]$Arguments, [string]$Label, [int]$TimeoutSeconds = 45) {
             $watch = [Diagnostics.Stopwatch]::StartNew()
             $p = Start-Process -FilePath $Setup -ArgumentList $Arguments -PassThru
             $null = $p.Handle
-            if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
-              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-              Say "  $Label : installer did not finish in $TimeoutSeconds s, killed"
-              return $false
+            if ($p.WaitForExit($TimeoutSeconds * 1000)) {
+              Say ('  {0} : {1} {2} -> exit {3} in {4} s' -f $Label, [IO.Path]::GetFileName($Setup), $Arguments, $p.ExitCode, [int]$watch.Elapsed.TotalSeconds)
+              return ($p.ExitCode -eq 0)
             }
-            $setupName = [IO.Path]::GetFileName($Setup)
-            Say ('  {0} : {1} {2} -> exit {3} in {4} s' -f $Label, $setupName, $Arguments, $p.ExitCode, [int]$watch.Elapsed.TotalSeconds)
-            return ($p.ExitCode -eq 0)
+            Describe $p.Id "$Label : $([IO.Path]::GetFileName($Setup)) $Arguments did not exit in $TimeoutSeconds s"
+            KillTree $p.Id
+            Start-Sleep -Seconds 2
+            return $false
           }
           function Remove-Installed {
             $uninstall = Join-Path $installDir 'uninstall.exe'
-            if (-not (Test-Path $uninstall)) { Say '  nothing to uninstall'; return }
-            $watch = [Diagnostics.Stopwatch]::StartNew()
-            Start-Process -FilePath $uninstall -ArgumentList '/S' | Out-Null
-            $deadline = [DateTime]::Now.AddSeconds(90)
-            while ((Test-Path $app) -and [DateTime]::Now -lt $deadline) { Start-Sleep -Seconds 2 }
-            $what = if (Test-Path $app) { 'still present' } else { 'removed' }
-            Say ('  uninstall.exe /S : prosa.exe {0} after {1} s' -f $what, [int]$watch.Elapsed.TotalSeconds)
+            if (Test-Path $uninstall) {
+              $watch = [Diagnostics.Stopwatch]::StartNew()
+              Start-Process -FilePath $uninstall -ArgumentList '/S' | Out-Null
+              $deadline = [DateTime]::Now.AddSeconds(60)
+              while ((Test-Path $app) -and [DateTime]::Now -lt $deadline) { Start-Sleep -Seconds 2 }
+              Say ('  uninstall.exe /S : prosa.exe {0} after {1} s' -f $(if (Test-Path $app) { 'still present' } else { 'removed' }), [int]$watch.Elapsed.TotalSeconds)
+            } else { Say '  nothing to uninstall' }
             Get-Process prosa, uninstall, Au_ -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            # A killed installer may leave files or the uninstall key behind;
+            # the image is thrown away after the run.
+            if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force -ErrorAction SilentlyContinue }
+            Remove-Item $uninstKey -Recurse -Force -ErrorAction SilentlyContinue
+            Say "  after cleanup: prosa.exe $(if (Test-Path $app) { 'still present' } else { 'gone' })"
           }
           function Launch([string]$Label) {
             $p = Start-Process -FilePath $app -PassThru
@@ -133,52 +226,81 @@ jobs:
             if ($p.HasExited) {
               Say "  $Label : prosa.exe exited within 20 s, code $($p.ExitCode)"
             } else {
-              $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)")
+              $all = AllProcesses
+              $ids = Tree $p.Id $all
               Say ('  {0} : pid {1}, window handle {2}, title ''{3}'', prosa.exe {4}' -f $Label, $p.Id, $p.MainWindowHandle, $p.MainWindowTitle, (PeMachine $app))
-              Say ('     children: {0}' -f (($children | ForEach-Object { $_.Name }) -join ', '))
-            }
-            Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | ForEach-Object {
-              Say ('     msedgewebview2 pid {0} parent {1} : {2} {3}' -f $_.ProcessId, $_.ParentProcessId, (MachineOf $_), $_.ExecutablePath)
+              foreach ($proc in $all) {
+                if ($ids.Contains([int]$proc.ProcessId) -and $proc.Name -ne 'prosa.exe') {
+                  Say ('     {0} pid {1} parent {2} : {3} {4}' -f $proc.Name, $proc.ProcessId, $proc.ParentProcessId, (MachineOf $proc), $proc.ExecutablePath)
+                }
+              }
+              # The image has a WebView2 host of its own (a system process):
+              # a check must look at the app's children, not at every runtime
+              $others = @($all | Where-Object { $_.Name -eq 'msedgewebview2.exe' -and -not $ids.Contains([int]$_.ProcessId) })
+              Say ('     msedgewebview2.exe outside the app tree: {0}' -f $others.Count)
             }
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             $p.WaitForExit(10000) | Out-Null
             Start-Sleep -Seconds 3
-            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
           }
 
           $arm64Setup = (Get-ChildItem arm64 -Recurse -Filter '*_arm64-setup.exe' | Select-Object -First 1).FullName
           $x64Setup = (Get-ChildItem x64 -Filter '*_x64-setup.exe' | Select-Object -First 1).FullName
-          if (-not $arm64Setup -or -not $x64Setup) { throw "installers not found: arm64='$arm64Setup' x64='$x64Setup'" }
+          $x64OldSetup = (Get-ChildItem x64-old -Filter '*_x64-setup.exe' | Select-Object -First 1).FullName
+          if (-not $arm64Setup -or -not $x64Setup -or -not $x64OldSetup) { throw "installers not found: arm64='$arm64Setup' x64='$x64Setup' old='$x64OldSetup'" }
           $ri = [System.Runtime.InteropServices.RuntimeInformation]
           Say "image $env:ImageOS / $env:ImageVersion, OS $($ri::OSArchitecture), pwsh $(PeMachine (Get-Process -Id $PID).Path)"
           Say "arm64 installer: $([IO.Path]::GetFileName($arm64Setup)) $(PeMachine $arm64Setup)"
-          Say "x64 installer: $([IO.Path]::GetFileName($x64Setup)) $(PeMachine $x64Setup)"
+          Say "x64 installer: $([IO.Path]::GetFileName($x64Setup)) $(PeMachine $x64Setup); older x64 installer: $([IO.Path]::GetFileName($x64OldSetup)) $(PeMachine $x64OldSetup)"
+          Shot 'start'
 
-          Say '=== A. fresh ARM64 install (silent)'
+          Say '=== A. fresh ARM64 install, passive (/P)'
           WebView2State 'before'
-          if (-not (Install $arm64Setup '/S' 'A')) { throw 'A: installer failed' }
+          $null = Install $arm64Setup '/P' 'A'
           Start-Sleep -Seconds 3
           InstalledState 'A'
           WebView2State 'after A'
-          Launch 'A fresh ARM64'
+          if (Test-Path $app) { Launch 'A fresh ARM64, passive' }
 
-          Say '=== B. the x64 build on the same ARM64 system, then the ARM64 installer over it'
+          Say '=== B. x64 0.3.5-rc.1 installed, then the ARM64 installer of the same version'
           Remove-Installed
-          if (-not (Install $x64Setup '/S' 'B1')) { throw 'B1: installer failed' }
+          if (-not (Install $x64Setup '/S' 'B1')) { throw 'B1: x64 install failed' }
           Start-Sleep -Seconds 3
           InstalledState 'B1'
-          WebView2State 'after B1'
-          Launch 'B1 x64 build'
-          $done = Install $arm64Setup '/P' 'B2' 120
-          if (-not $done) { $done = Install $arm64Setup '/S' 'B2 fallback' }
-          if (-not $done) { throw 'B2: installer failed' }
-          Start-Sleep -Seconds 3
+          $null = Install $arm64Setup '/P' 'B2'
+          Start-Sleep -Seconds 2
           InstalledState 'B2'
-          WebView2State 'after B2'
-          Launch 'B2 ARM64 over x64'
 
-          Say '=== C. uninstall'
+          Remove-Installed
+          if (-not (Install $x64Setup '/S' 'B3')) { throw 'B3: x64 install failed' }
+          Start-Sleep -Seconds 3
+          if (Install $arm64Setup '/P /UPDATE' 'B4') {
+            Start-Sleep -Seconds 3
+            InstalledState 'B4'
+            WebView2State 'after B4'
+            if (Test-Path $app) { Launch 'B4 ARM64 over x64, updater-style' }
+          }
+
+          Say '=== C. x64 0.3.4 installed, then the ARM64 installer 0.3.5-rc.1 (upgrade), passive (/P)'
+          Remove-Installed
+          if (-not (Install $x64OldSetup '/S' 'C1')) { throw 'C1: x64 0.3.4 install failed' }
+          Start-Sleep -Seconds 3
+          InstalledState 'C1'
+          if (Install $arm64Setup '/P' 'C2') {
+            Start-Sleep -Seconds 3
+            InstalledState 'C2'
+            if (Test-Path $app) { Launch 'C2 ARM64 over x64 0.3.4, passive' }
+          }
+
+          Say '=== D. control: x64 0.3.5-rc.1 installed, then the x64 installer of the same version, passive (/P)'
+          Remove-Installed
+          if (-not (Install $x64Setup '/S' 'D1')) { throw 'D1: x64 install failed' }
+          Start-Sleep -Seconds 3
+          $null = Install $x64Setup '/P' 'D2'
+          Start-Sleep -Seconds 2
+          InstalledState 'D2'
+
+          Say '=== E. uninstall'
           Remove-Installed
 
           $lines | Out-File -FilePath probe-report.txt -Encoding utf8
@@ -186,5 +308,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: trial-installer-probe
-          path: probe-report.txt
+          path: |
+            probe-report.txt
+            shots/
           if-no-files-found: error
