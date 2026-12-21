@@ -2695,6 +2695,10 @@ async function init(): Promise<void> {
       // content matches the reference: not dirty, but the stats and the
       // empty-state hint must still track the actual content
       scheduleStats();
+      // #199: the deferred check is armed by markDirty() alone, so a full
+      // undo back to the reference (an edit, then its reversal) left the dot
+      // burning — the reversal arrives here, arm the check on this side too
+      scheduleDirtyCheck();
     },
     // the right-click panel's clipboard row shares the Edit-menu commands
     {
