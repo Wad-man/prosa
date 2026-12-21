@@ -48,21 +48,27 @@ export const CHANGELOG_URL = 'https://prosamd.ru/changelog.html';
  *   (prosa-changelog skill), this window does not replace them. */
 const RELEASE_SUMMARY: Record<Lang, string[]> = {
   ru: [
-    'Настройки: режим при открытии файла — Просмотр, Визуальный редактор, Код или Сплит; выбор сохраняется между запусками.',
-    'Правки на вкладке больше не теряются при сохранении после возврата к ней.',
-    'Нетронутый файл после переключения вкладок сохраняется без изменений.',
+    'Файлы с Windows-переносами строк после правки сохраняются с прежними переносами.',
+    'Точка «Несохранённые изменения» больше не загорается на документе без правок.',
+    'Настройки: третий язык интерфейса — китайский.',
+    'Выделенный текст в визуальном редакторе встаёт ровно туда, куда его перетащили.',
+    'Панель поиска в режиме «Код» меняет язык вместе с интерфейсом.',
   ],
   en: [
-    'Settings: opening mode — Reading, Visual editor, Code or Split; the choice persists between launches.',
-    'Edits on a tab are no longer lost when saving after returning to it.',
-    'An untouched file is saved unchanged after switching between tabs.',
+    'Files with Windows line breaks keep their line breaks after editing and saving.',
+    'The “Unsaved changes” dot no longer lights up on a document without edits.',
+    'Settings: a third interface language — Chinese.',
+    'Selected text in the visual editor lands exactly where you drop it.',
+    'The search panel in Code mode changes language together with the interface.',
   ],
   // #168: a third dictionary joins — every future release adds a zh line
   // alongside RU/EN here.
   zh: [
-    '设置：新增“文件打开模式”——阅读、可视化编辑器、代码或分屏，选择在启动之间保留。',
-    '返回标签页后保存，编辑内容不再丢失。',
-    '在标签页之间切换后，未编辑的文件保存时保持原样。',
+    '使用 Windows 换行符的文件在编辑保存后仍保留原有换行符。',
+    '未修改的文档不再显示“未保存的更改”标记。',
+    '“设置”中新增第三种界面语言：中文。',
+    '可视化编辑器中，选中的文字拖到哪里就落到哪里。',
+    '“代码”模式的查找面板随界面语言一起切换。',
   ],
 };
 
