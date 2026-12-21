@@ -160,3 +160,7 @@ TAURI_SIGNING_PRIVATE_KEY="$(cat src-tauri/keys/prosa-updater.key)" \
 node scripts/make-updater-json.mjs vX.Y.Z \
   --nsis-arm64 src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis
 ```
+
+Для релиза macOS (репозиторий prosa-mac) скрипт вызывается с тегом вида
+`vX.Y.Z-mac.N` и флагами `--repo Wad-man/prosa-mac --no-windows` (описание —
+в заголовке скрипта). Релиз этого репозитория эти флаги не использует.
