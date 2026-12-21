@@ -59,9 +59,9 @@ jobs:
   # Windows ARM64 (#187, #188): the x64 job's steps on the native arm64
   # runner with an explicit --target. Its own artifact and staging dir keep
   # the two NSIS installers apart — make-updater-json.mjs wants exactly one
-  # file per mask. The updater switches architectures by its manifest keys:
-  # an x64 install keeps reading 'windows-x86_64', so it never receives the
-  # ARM64 package.
+  # file per mask. The updater serves each architecture by its manifest
+  # key and never switches one: an x64 install keeps reading
+  # 'windows-x86_64', so it never receives the ARM64 package.
   windows-arm64:
     name: Windows release (arm64)
     if: github.repository == 'Wad-man/prosa'

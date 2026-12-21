@@ -94,7 +94,22 @@ jobs:
           $webview = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)" |
             Where-Object Name -eq 'msedgewebview2.exe')
           if ($webview.Count -eq 0) { throw "no msedgewebview2.exe under pid $($p.Id)" }
-          "alive after 20 s, pid $($p.Id), title '$title', webview processes: $($webview.Count)"
+          # The machine from the PE header, for the log: the app is logged
+          # as built, the runtime is whatever the image gave the app (x64
+          # here would mean the emulated runtime, not a broken build).
+          function PeMachine([string]$Path) {
+            $fs = [IO.File]::OpenRead($Path)
+            try {
+              $br = [IO.BinaryReader]::new($fs)
+              $fs.Position = 0x3C
+              $pe = $br.ReadInt32()
+              $fs.Position = $pe + 4
+              $machine = $br.ReadUInt16()
+            } finally { $fs.Dispose() }
+            switch ($machine) { 0x014C { 'x86' } 0x8664 { 'x64' } 0xAA64 { 'ARM64' } default { '?' } }
+          }
+          $runtime = @($webview | ForEach-Object { PeMachine $_.ExecutablePath } | Sort-Object -Unique) -join ', '
+          "alive after 20 s, pid $($p.Id), prosa.exe $(PeMachine $exe), title '$title', webview processes: $($webview.Count) ($runtime)"
           Stop-Process -Id $p.Id -Force
           $p.WaitForExit(10000) | Out-Null
       - uses: actions/upload-artifact@v4

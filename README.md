@@ -130,6 +130,7 @@ Ready-made builds — in [this repository's releases](https://github.com/Wad-man
 ProsaMD checks for updates on launch (quietly, in the background); the automatic check can be turned off in Settings. A manual check lives in the About dialog (click the version in the status bar's bottom-right corner).
 Installing means downloading the package, verifying its signature and restarting; administrator rights are not needed (per-user install).
 The portable build (a bare `exe` without the installer) has no auto-update — download a new version by hand.
+On Windows on ARM an installed x64 version keeps updating with x64 builds. Moving to the ARM64 build is manual: run `_arm64-setup.exe` from the latest release.
 
 Releases and their signatures are published in [this repository's releases](https://github.com/Wad-man/prosa/releases)
 (before the source code went public — in a separate, now archived [Wad-man/prosa-releases](https://github.com/Wad-man/prosa-releases)).
