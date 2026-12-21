@@ -14,6 +14,8 @@ name: Trial installer probe (Windows ARM64)
 # and downloads the bootstrapper only when both are empty.
 
 on:
+  push:
+    branches: ['trial/installer-arm64']
   workflow_dispatch:
 
 defaults:
