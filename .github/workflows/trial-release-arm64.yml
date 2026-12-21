@@ -1,0 +1,172 @@
+name: Trial release rehearsal (Windows ARM64)
+
+# One-off for #188: both Windows jobs of release.yml, copied verbatim, on a
+# branch. The tag run's "Create draft release" job is replaced by a job that
+# builds latest.json and resolves every asset glob without calling
+# `gh release create`. Lives on the PR branch only and starts on a push to
+# it alone: no manual dispatch, so it cannot be started from main by mistake.
+on:
+  push:
+    branches: ['ci/windows-arm64']
+
+jobs:
+  windows:
+    name: Windows release (x64)
+    if: github.repository == 'Wad-man/prosa'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+
+      - name: Build signed bundles
+        run: npx tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+
+      - name: Stage release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="$(node -p "require('./package.json').version")"
+          mkdir -p stage/nsis
+          cp src-tauri/target/release/bundle/nsis/* stage/nsis/
+          cp src-tauri/target/release/prosa.exe "stage/ProsaMD-v${V}-portable-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: stage
+          if-no-files-found: error
+
+  # Windows ARM64 (#187, #188): the x64 job's steps on the native arm64
+  # runner with an explicit --target. Its own artifact and staging dir keep
+  # the two NSIS installers apart — make-updater-json.mjs wants exactly one
+  # file per mask. The updater serves each architecture by its manifest
+  # key and never switches one: an x64 install keeps reading
+  # 'windows-x86_64', so it never receives the ARM64 package.
+  windows-arm64:
+    name: Windows release (arm64)
+    if: github.repository == 'Wad-man/prosa'
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+
+      - name: Build signed bundles
+        run: npx tauri build --target aarch64-pc-windows-msvc
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+
+      - name: Stage release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="$(node -p "require('./package.json').version")"
+          T="src-tauri/target/aarch64-pc-windows-msvc/release"
+          mkdir -p stage/nsis-arm64
+          cp "$T/bundle/nsis/"* stage/nsis-arm64/
+          cp "$T/prosa.exe" "stage/ProsaMD-v${V}-portable-arm64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-arm64
+          path: stage
+          if-no-files-found: error
+
+
+  rehearse:
+    name: Manifest and asset globs, no release
+    needs: [windows, windows-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-windows*
+          merge-multiple: true
+
+      - name: Manifest and asset globs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V=$(node -p "require('./package.json').version")
+          find dist -type f -printf '%10s  %p\n' | sort -k2
+
+          node scripts/make-updater-json.mjs "v$V" \
+            --nsis dist/nsis \
+            --nsis-arm64 dist/nsis-arm64 \
+            --out dist/latest.json
+
+          # 1-2. exactly the two Windows keys, each pointing at a staged
+          # installer of the right name, with its signature file next to it
+          node - "$V" <<'JS'
+          const fs = require('fs');
+          const V = process.argv[2];
+          const m = JSON.parse(fs.readFileSync('dist/latest.json', 'utf8'));
+          const want = {
+            'windows-x86_64': `ProsaMD_${V}_x64-setup.exe`,
+            'windows-aarch64': `ProsaMD_${V}_arm64-setup.exe`,
+          };
+          const keys = Object.keys(m.platforms).sort();
+          if (JSON.stringify(keys) !== JSON.stringify(Object.keys(want).sort())) throw new Error(`keys: ${keys}`);
+          for (const [key, name] of Object.entries(want)) {
+            const { url, signature } = m.platforms[key];
+            const file = decodeURIComponent(url.split('/').pop());
+            const dir = key === 'windows-x86_64' ? 'nsis' : 'nsis-arm64';
+            if (file !== name) throw new Error(`${key}: ${file}`);
+            if (!fs.existsSync(`dist/${dir}/${file}`)) throw new Error(`not staged: ${dir}/${file}`);
+            if (!fs.existsSync(`dist/${dir}/${file}.sig`)) throw new Error(`no signature: ${dir}/${file}`);
+            if (signature.length < 100) throw new Error(`short signature: ${key}`);
+            console.log(`platform: ${key} -> ${file}`);
+          }
+          JS
+
+          # 3. every asset argument of release.yml resolves to exactly one file
+          for glob in "dist/nsis/*_x64-setup.exe" "dist/nsis/*.sig" "dist/ProsaMD-v${V}-portable-x64.exe" \
+                      "dist/nsis-arm64/*_arm64-setup.exe" "dist/nsis-arm64/*.sig" \
+                      "dist/ProsaMD-v${V}-portable-arm64.exe"; do
+            files=$(ls -1 $glob)
+            [ "$(printf '%s\n' $files | wc -l)" -eq 1 ] || { echo "glob $glob -> $files"; exit 1; }
+            echo "asset: $files"
+          done
+
+          # 4. the x64 names are exactly those of the published release —
+          #    while that release exists: after a version bump v$V is not
+          #    published yet, and that is not this rehearsal's concern.
+          #    Any other gh failure still fails the step.
+          if names=$(gh release view "v$V" -R Wad-man/prosa --json assets --jq '.assets[].name' 2> gh-error.txt); then
+            for name in "ProsaMD_${V}_x64-setup.exe" "ProsaMD_${V}_x64-setup.exe.sig" \
+                        "ProsaMD-v${V}-portable-x64.exe"; do
+              grep -qx "$name" <<< "$names" || { echo "not in the published v$V: $name"; exit 1; }
+            done
+            echo "x64 names unchanged against the published v$V"
+          elif grep -qi 'not found' gh-error.txt; then
+            echo "v$V is not published: the x64 name check is skipped"
+          else
+            cat gh-error.txt
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-release-manifest
+          path: dist/latest.json
+          if-no-files-found: error

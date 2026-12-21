@@ -61,7 +61,7 @@ Download the latest version from [Releases](https://github.com/Wad-man/prosa/rel
 
 | Platform | How |
 | --- | --- |
-| **Windows** 10/11 x64 | Run `ProsaMD_<version>_x64-setup.exe` (~4 MB installer) or use the portable `*-portable-x64.exe` (~8 MB). The installer is not signed yet, so SmartScreen may warn: **More info → Run anyway**. |
+| **Windows** 10/11 x64 / ARM64 | Run `ProsaMD_<version>_x64-setup.exe` (~4 MB installer) or use the portable `*-portable-x64.exe` (~8 MB); on Windows on ARM take the `_arm64-setup.exe` / `*-portable-arm64.exe` files. The installer is not signed yet, so SmartScreen may warn: **More info → Run anyway**. |
 | **Linux** x64 / ARM64 | Ubuntu/Debian: `sudo apt install ./ProsaMD_*_amd64.deb` (ARM64 — `*_arm64.deb`); it adds the launcher icon and `.md` associations. Other distros: make the `*.AppImage` executable and run it. |
 | **macOS** | A separate downstream version: [Wad-man/prosa-mac](https://github.com/Wad-man/prosa-mac). |
 | **iOS / Android** | Planned for v0.4. |
@@ -130,6 +130,7 @@ Ready-made builds — in [this repository's releases](https://github.com/Wad-man
 ProsaMD checks for updates on launch (quietly, in the background); the automatic check can be turned off in Settings. A manual check lives in the About dialog (click the version in the status bar's bottom-right corner).
 Installing means downloading the package, verifying its signature and restarting; administrator rights are not needed (per-user install).
 The portable build (a bare `exe` without the installer) has no auto-update — download a new version by hand.
+On Windows on ARM an installed x64 version keeps updating with x64 builds. Moving to the ARM64 build is manual: run `_arm64-setup.exe` from the latest release.
 
 Releases and their signatures are published in [this repository's releases](https://github.com/Wad-man/prosa/releases)
 (before the source code went public — in a separate, now archived [Wad-man/prosa-releases](https://github.com/Wad-man/prosa-releases)).

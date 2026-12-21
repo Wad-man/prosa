@@ -36,11 +36,11 @@
 
 **Установка / Install**
 
-- **Windows** — установщик `*_x64-setup.exe` или портативный `*-portable-x64.exe` · installer or portable exe.
+- **Windows** — установщик `*_x64-setup.exe` или портативный `*-portable-x64.exe` · installer or portable exe; для Windows на ARM — `*_arm64-setup.exe` / `*-portable-arm64.exe` · on Windows on ARM take the arm64 files.
 - **macOS** — отдельная версия: [Wad-man/prosa-mac](https://github.com/Wad-man/prosa-mac).
   A separate version: Wad-man/prosa-mac.
 - **Linux** — Ubuntu/Debian: `sudo apt install ./ProsaMD_*_amd64.deb` (ARM64 — `*_arm64.deb`). Прочие дистрибутивы — AppImage: `chmod +x ProsaMD_*_amd64.AppImage && ./ProsaMD_*_amd64.AppImage`.
   Ubuntu/Debian: install the `.deb`; other distros: make the AppImage executable and run.
 
-<sub>Обновления — из окна «О программе» (клик по версии в статусной строке): работают на Windows и AppImage-установках Linux; установка из .deb обновляется новым пакетом. Обновление с v0.2.0-rc.N: для .deb apt считает rc-версию «новее» стабильной и предупредит о понижении — подтвердите установку пакета 0.2.0 вручную.
-Updates live in the About window (click the version in the status bar): available on Windows and AppImage installs on Linux; a .deb install upgrades by installing the newer package. Coming from v0.2.0-rc.N on .deb: apt treats the rc build as "newer" and will warn about a downgrade — confirm the 0.2.0 package install manually.</sub>
+<sub>Обновления — из окна «О программе» (клик по версии в статусной строке): работают на Windows и AppImage-установках Linux; установка из .deb обновляется новым пакетом. Обновление с v0.2.0-rc.N: для .deb apt считает rc-версию «новее» стабильной и предупредит о понижении — подтвердите установку пакета 0.2.0 вручную. Для Windows на ARM нужна сборка ARM64: установленная x64-версия обновляется x64-сборкой и не переходит на ARM64 сама.
+Updates live in the About window (click the version in the status bar): available on Windows and AppImage installs on Linux; a .deb install upgrades by installing the newer package. Coming from v0.2.0-rc.N on .deb: apt treats the rc build as "newer" and will warn about a downgrade — confirm the 0.2.0 package install manually. Windows on ARM needs the ARM64 build: an installed x64 version keeps updating with x64 builds and never switches on its own.</sub>
