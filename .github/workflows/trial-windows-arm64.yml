@@ -1,0 +1,208 @@
+name: Trial build (Windows ARM64)
+
+# One-off trial for #187: which runner builds the Windows ARM64 packages.
+# Two routes run side by side and are compared by the result:
+#   native  windows-11-arm, target aarch64-pc-windows-msvc == host
+#   cross   windows-latest, same target through rustup (the image already
+#           ships VC.Tools.ARM64 and VC.14.29.16.11.ARM64)
+# The native route also runs the installer and launches the result on the
+# same runner. This file leaves with the trial — the permanent jobs go to
+# ci.yml and release.yml (#188). Pinned to this repository so a fork's
+# synced copy never runs it.
+#
+# Run steps are PowerShell 7 (pwsh): they read PE headers, start processes
+# and call scripts/screenshot.ps1.
+
+on:
+  push:
+    branches: ['trial/windows-arm64']
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  TARGET: aarch64-pc-windows-msvc
+
+jobs:
+  native:
+    name: Trial — native (windows-11-arm)
+    if: github.repository == 'Wad-man/prosa'
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env:
+      TRIAL: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: trial-arm64-native
+      - run: npm ci
+
+      - name: Toolchain
+        run: |
+          rustc -vV
+          cargo -V
+          node -v
+          "image $env:ImageOS / $env:ImageVersion"
+
+      - name: Build signed bundles
+        run: npx tauri build --target $env:TARGET
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+
+      # one definition for both routes (the cross job aliases it below)
+      - name: Stage and inspect
+        run: &stage |
+          $ErrorActionPreference = 'Stop'
+          $out = "src-tauri/target/$env:TARGET/release"
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force stage | Out-Null
+          $setup = Get-ChildItem "$out/bundle/nsis" -Filter '*-setup.exe'
+          $sig = $setup.FullName + '.sig'
+          "setup: $($setup.Name)"
+          Copy-Item -Path $setup.FullName, $sig -Destination stage/
+          Copy-Item "$out/prosa.exe" "stage/ProsaMD-v$v-portable-arm64.exe"
+
+          # PE header: 4 bytes past e_lfanew -> 014C x86, 8664 x64, AA64 ARM64
+          function Get-PeMachine([string]$Path) {
+            $fs = [IO.File]::OpenRead($Path)
+            try {
+              $br = [IO.BinaryReader]::new($fs)
+              $fs.Position = 0x3C
+              $pe = $br.ReadInt32()
+              $fs.Position = $pe + 4
+              '{0:X4}' -f $br.ReadUInt16()
+            } finally { $fs.Dispose() }
+          }
+          $rows = Get-ChildItem stage -Filter '*.exe' | ForEach-Object {
+            [pscustomobject]@{
+              File = $_.Name
+              MB = [math]::Round($_.Length / 1MB, 2)
+              PEMachine = Get-PeMachine $_.FullName
+            }
+          }
+          $report = $rows | Format-Table -AutoSize | Out-String
+          $report | Tee-Object -FilePath "trial-pe-$env:TRIAL.txt"
+          $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $app = $rows | Where-Object File -like '*portable-arm64.exe'
+          if ($app.PEMachine -ne 'AA64') { throw "prosa.exe is not ARM64: machine $($app.PEMachine)" }
+
+      - name: Launch the built exe (20 s)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path "src-tauri/target/$env:TARGET/release/prosa.exe").Path
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 20
+          $p.Refresh()
+          if ($p.HasExited) { throw "prosa.exe exited within 20 s, code $($p.ExitCode)" }
+          "raw exe alive after 20 s: pid $($p.Id), main window handle $($p.MainWindowHandle)" |
+            Tee-Object -FilePath trial-launch-native.txt
+          $LASTEXITCODE = 0
+          try { ./scripts/screenshot.ps1 -OutFile trial-native-raw.png } catch { "screenshot error: $_" }
+          if ($LASTEXITCODE -ne 0) { "screenshot skipped (no visible window)"; $LASTEXITCODE = 0 }
+          Stop-Process -Id $p.Id -Force
+          $p.WaitForExit(10000) | Out-Null
+
+      - name: Run the installer, launch the installed exe (20 s)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem stage -Filter '*-setup.exe' | Select-Object -First 1
+          "installer: $($setup.Name)"
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -PassThru
+          $null = $install.Handle
+          if (-not $install.WaitForExit(600000)) {
+            Stop-Process -Id $install.Id -Force -ErrorAction SilentlyContinue
+            throw 'installer still running after 10 min'
+          }
+          "installer exit code: $($install.ExitCode)" | Tee-Object -FilePath trial-launch-native.txt -Append
+          if ($install.ExitCode -ne 0) { throw "installer exit code $($install.ExitCode)" }
+
+          # where the uninstall entry says the app went (the NSIS template
+          # stores the path in quotes); currentUser mode defaults to
+          # %LOCALAPPDATA%\ProsaMD
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+            Where-Object { $_.DisplayName -like 'ProsaMD*' -and $_.InstallLocation } |
+            Select-Object -First 1
+          $installed = if ($entry) { Join-Path $entry.InstallLocation.Trim('"') 'prosa.exe' } else { "$env:LOCALAPPDATA\ProsaMD\prosa.exe" }
+          "installed exe: $installed" | Tee-Object -FilePath trial-launch-native.txt -Append
+          if (-not (Test-Path $installed)) { throw "installer did not create $installed" }
+
+          $p = Start-Process -FilePath $installed -PassThru
+          Start-Sleep -Seconds 20
+          $p.Refresh()
+          if ($p.HasExited) { throw "installed prosa.exe exited within 20 s, code $($p.ExitCode)" }
+          "installed exe alive after 20 s: pid $($p.Id), main window handle $($p.MainWindowHandle)" |
+            Tee-Object -FilePath trial-launch-native.txt -Append
+          $LASTEXITCODE = 0
+          try { ./scripts/screenshot.ps1 -OutFile trial-native-installed.png } catch { "screenshot error: $_" }
+          if ($LASTEXITCODE -ne 0) { "screenshot skipped (no visible window)"; $LASTEXITCODE = 0 }
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-windows-arm64-native
+          path: |
+            stage
+            trial-*.txt
+            trial-*.png
+          if-no-files-found: error
+
+  cross:
+    name: Trial — cross (windows-latest)
+    if: github.repository == 'Wad-man/prosa'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      TRIAL: cross
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: trial-arm64-cross
+      - run: npm ci
+
+      - name: Toolchain
+        run: |
+          rustc -vV
+          cargo -V
+          node -v
+          "image $env:ImageOS / $env:ImageVersion"
+          # the ARM64 libraries and linker the cross link step needs
+          $msvc = 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*'
+          Get-ChildItem "$msvc\lib\arm64\kernel32.lib" -ErrorAction SilentlyContinue |
+            ForEach-Object { "arm64 libs: $_" }
+          Get-ChildItem "$msvc\bin\HostX64\arm64\link.exe" -ErrorAction SilentlyContinue |
+            ForEach-Object { "arm64 linker: $_" }
+
+      - name: Build signed bundles
+        run: npx tauri build --target $env:TARGET
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+
+      - name: Stage and inspect
+        run: *stage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-windows-arm64-cross
+          path: |
+            stage
+            trial-*.txt
+          if-no-files-found: error
