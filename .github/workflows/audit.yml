@@ -42,7 +42,7 @@ jobs:
         run: |
           TITLE="deps: уязвимости в зависимостях (security audit)"
           BODY="Еженедельный security audit упал — в зависимостях есть уязвимости уровня high+.\n\nПрогон: ${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}\n\nДальше: глянуть отчёт в логе, поднять зависимости (PR от Dependabot или вручную), при критичном — горячий релиз по RELEASING.md."
-          open=$(gh issue list -R "$REPO" --state open --json number --jq \
+          open=$(gh issue list -R "$REPO" --state open --limit 200 --json number,title --jq \
             ".[] | select(.title == \"$TITLE\") | .number" | head -1)
           if [ -n "$open" ]; then
             gh issue comment "$open" --body "$(printf '%b' "$BODY")"
